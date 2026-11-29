@@ -108,7 +108,7 @@ const section = (t) => console.log(`\n— ${t}`);
 
 /* ------------------------------------------------------------ test data ------------------------------------------------------------ */
 
-const created = { checks: [] };
+const created = { checks: [], storePhotos: [], trips: [] };
 
 function prerequisites() {
   const need = sql(`SELECT
@@ -128,6 +128,16 @@ function prerequisites() {
 
 function cleanup() {
   const ids = created.checks.map(q).join(',');
+  // store photos made by the tests: the rows, then their files in the LOCAL R2
+  // work records started by the store-photo tests (on a real test vehicle, not ZT-)
+  if (created.trips.length) { sql(`DELETE FROM trip_activities WHERE id IN (${created.trips.map(q).join(',')})`); created.trips = []; }
+  const sp = created.storePhotos.map(q).join(',');
+  if (sp) {
+    const keys = sql(`SELECT r2_key FROM store_photos WHERE id IN (${sp}) AND r2_key IS NOT NULL UNION ALL SELECT r2_key FROM store_equipment_photos WHERE store_photo_id IN (${sp})`).map((x) => x.r2_key);
+    sql(`DELETE FROM store_photos WHERE id IN (${sp})`);
+    for (const k of keys) { try { wrangler(['r2', 'object', 'delete', `pretrip-inspection-photos/${k}`, '--local']); } catch { /* already gone */ } }
+    created.storePhotos = [];
+  }
   // store timer rows first (they lock their plan rows and work records), then the test vehicles' work records
   sql(`DELETE FROM store_visits WHERE plan_id IN (SELECT p.id FROM delivery_plan p JOIN stores s ON s.id = p.store_id WHERE s.sap_code LIKE 'ZT-%')
          OR trip_activity_id IN (SELECT t.id FROM trip_activities t JOIN vehicles v ON v.id = t.vehicle_id WHERE v.plate LIKE 'ZT-%');
@@ -477,6 +487,248 @@ async function photoTests(token) {
   check('test photos deleted', d.st === 200 && (d.j?.deleted ?? []).length === keys.length, d);
 }
 
+/** บันทึกเวลาร้านค้า: a store-front photo per store, shared by the vehicle's team (needs FEATURE_STORE_LOG=1 in .dev.vars) */
+async function storePhotoTests(admin, staffToken, otherToken) {
+  section('store photos (บันทึกเวลาร้านค้า)');
+  const jpg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 16, 74, 70, 73, 70, 0, 1, 0xff, 0xd9]);
+  const post = async (token, body, type = 'image/jpeg') => {
+    const r = await fetch(`${BASE}/api/store-photos`, {
+      method: 'POST', body,
+      headers: { cookie: `__Host-pt_session=${token}`, 'content-type': type, origin: BASE, 'x-requested-with': 'pretrip' },
+    });
+    return { st: r.status, j: await r.json().catch(() => null) };
+  };
+  const image = (token, id) => fetch(`${BASE}/api/store-photos/${id}/image`, { headers: { cookie: `__Host-pt_session=${token}` } });
+  const staff = api(staffToken), other = api(otherToken);
+
+  let r = await staff('GET', '/api/store-photos');
+  const plate = r.j?.check?.plate;
+  check("staff see today's check of their team", r.st === 200 && !!plate && Array.isArray(r.j?.rows), r);
+  const before = r.j?.rows?.length ?? 0;
+  // same work rule as the old store timer: nothing before "เริ่มการทำงาน" (box บันทึกก่อนออกงาน)
+  const hadTrip = sql(`SELECT id FROM trip_activities WHERE activity_date = ${q(TODAY)} AND vehicle_id = (SELECT id FROM vehicles WHERE plate = ${q(plate ?? '')})`)[0]?.id;
+  if (!hadTrip) {
+    r = await post(staffToken, jpg);
+    check('no store before "เริ่มการทำงาน"', r.st === 400 && /เริ่มการทำงาน/.test(r.j?.error ?? ''), r);
+    r = await staff('POST', '/api/trip-activities/start', { plate });
+    if (r.j?.id) created.trips.push(r.j.id);
+    check('work started for the store tests', r.st === 200 && !!r.j?.id, r);
+  }
+  const tripId = hadTrip ?? created.trips[0];
+  const t0 = Date.now();
+  r = await post(staffToken, jpg);
+  if (r.j?.id) created.storePhotos.push(r.j.id);
+  check('"เพิ่มร้านค้า": a photo is saved, time from the server', r.st === 201 && !!r.j?.id && Math.abs(Date.parse(r.j?.taken_at) - t0) < 60_000, r);
+  const id = r.j?.id;
+  r = await staff('GET', '/api/store-photos');
+  check('the new store is in the team list', r.st === 200 && r.j?.rows?.length === before + 1 && r.j.rows.some((x) => x.id === id), r);
+  const key = sql(`SELECT r2_key FROM store_photos WHERE id = ${q(id ?? '')}`)[0]?.r2_key ?? '';
+  check('file kept apart from vehicle-check photos (stores/… name)', /^stores\/\d{4}-\d{2}\/\d{4}-\d{2}-\d{2}\/[^/]+\/\d{8}-\d{4}_[^_]+_store_[0-9a-f]{6}\.jpg$/.test(key), key);
+  r = await other('GET', '/api/store-photos');
+  check("another team does not see this vehicle's stores", r.st === 200 && !(r.j?.rows ?? []).some((x) => x.id === id), r);
+  let g = await image(otherToken, id);
+  check("another team cannot open the photo (403)", g.status === 403, g.status);
+  g = await image(staffToken, id);
+  check('the team can open the photo', g.status === 200 && (g.headers.get('content-type') ?? '').startsWith('image/jpeg'), g.status);
+  g = await image(newSession('super1'), id);
+  check('an admin can open the photo', g.status === 200, g.status);
+  r = await admin('POST', '/api/store-photos', {});
+  check('admin accounts cannot add stores (403)', r.st === 403, r);
+  r = await post(staffToken, new TextEncoder().encode('not an image'), 'image/jpeg');
+  check('a file that is not a picture is refused (415)', r.st === 415, r);
+  r = await post(staffToken, new Uint8Array(0));
+  check('an empty upload is refused', r.st === 400, r);
+  const bad = (() => { try { sql(`INSERT INTO store_photos (id, photo_date, vehicle_id, vehicle_inspection_id, r2_key, content_type, size_bytes, taken_at)
+      VALUES ('zt-sp-bad', ${q(PAST)}, (SELECT vehicle_id FROM store_photos WHERE id = ${q(id ?? '')}),
+              (SELECT vehicle_inspection_id FROM store_photos WHERE id = ${q(id ?? '')}), 'stores/zt-bad.jpg', 'image/jpeg', 10, '2026-01-01T00:00:00Z')`); return 'inserted'; }
+    catch (e) { return `${e.message} ${e.stdout ?? ''} ${e.stderr ?? ''}`; } })();
+  check('database refuses a photo on another day than its check', /STORE_PHOTO_MISMATCH/.test(bad), bad);
+
+  // inside the store: change the front photo, timer, before / after photos of the fridge and the rack
+  const put = async (token, path, body = jpg) => {
+    const x = await fetch(`${BASE}/api/store-photos/${id}${path}`, {
+      method: 'PUT', body,
+      headers: { cookie: `__Host-pt_session=${token}`, 'content-type': 'image/jpeg', origin: BASE, 'x-requested-with': 'pretrip' },
+    });
+    return { st: x.status, j: await x.json().catch(() => null) };
+  };
+  const keyNow = () => sql(`SELECT r2_key FROM store_photos WHERE id = ${q(id ?? '')}`)[0]?.r2_key;
+  const oldKey = keyNow();
+  r = await put(staffToken, '/image');
+  check('the team can change the store-front photo; the arrival time stays',
+    r.st === 200 && !!r.j?.photo_replaced_at && keyNow() !== oldKey && r.j?.taken_at === sql(`SELECT taken_at FROM store_photos WHERE id = ${q(id ?? '')}`)[0]?.taken_at, r);
+  r = await put(otherToken, '/image');
+  check("another team cannot change the store-front photo (403)", r.st === 403, r);
+
+  r = await staff('POST', `/api/store-photos/${id}/end`, {});
+  check('the timer cannot stop before it starts', r.st === 400, r);
+  r = await staff('POST', `/api/store-photos/${id}/start`, {});
+  check('timer inside the store starts (server time)', r.st === 200 && Math.abs(Date.parse(r.j?.started_at) - Date.now()) < 60_000 && !r.j?.ended_at, r);
+  r = await staff('POST', `/api/store-photos/${id}/start`, {});
+  check('the timer cannot start twice', r.st === 409, r);
+  r = await post(staffToken, jpg);
+  if (r.j?.id) created.storePhotos.push(r.j.id);
+  check('the next store cannot be added while this store is being timed', r.st === 409 && /ร้านที่ \d+/.test(r.j?.error ?? ''), r);
+  if (!hadTrip) {
+    r = await staff('POST', `/api/trip-activities/${tripId}/end`, {});
+    check('"จบงาน" waits for the running store timer', r.st === 409 && /จับเวลาในร้าน/.test(r.j?.error ?? ''), r);
+  }
+  r = await other('POST', `/api/store-photos/${id}/end`, {});
+  check("another team cannot stop this store's timer (403)", r.st === 403, r);
+  r = await staff('POST', `/api/store-photos/${id}/end`, {});
+  check('timer stops', r.st === 200 && !!r.j?.ended_at, r);
+  r = await staff('POST', `/api/store-photos/${id}/resume`, {});
+  check('"กดหยุดผิด": the timer runs again', r.st === 200 && !!r.j?.started_at && r.j?.ended_at === null, r);
+  r = await staff('POST', `/api/store-photos/${id}/end`, {});
+  check('timer stops again', r.st === 200 && !!r.j?.ended_at, r);
+
+  r = await put(staffToken, '/equipment/fridge_before');
+  check('fridge "before" photo saved', r.st === 200 && !!r.j?.equipment?.fridge_before?.taken_at, r);
+  const eqKey = () => sql(`SELECT r2_key FROM store_equipment_photos WHERE store_photo_id = ${q(id ?? '')} AND slot = 'fridge_before'`)[0]?.r2_key;
+  const k1 = eqKey();
+  r = await put(staffToken, '/equipment/fridge_before');
+  check('taking it again replaces it (one photo per slot)', r.st === 200 && eqKey() !== k1
+    && sql(`SELECT count(*) AS n FROM store_equipment_photos WHERE store_photo_id = ${q(id ?? '')}`)[0]?.n === 1, r);
+  r = await put(staffToken, '/equipment/rack_after');
+  check('rack "after" photo saved; the list shows both', r.st === 200 && Object.keys(r.j?.equipment ?? {}).sort().join() === 'fridge_before,rack_after', r);
+  r = await put(staffToken, '/equipment/oven_before');
+  check('an unknown photo slot is refused', r.st === 404, r);
+  r = await put(otherToken, '/equipment/rack_before');
+  check("another team cannot add equipment photos (403)", r.st === 403, r);
+  g = await fetch(`${BASE}/api/store-photos/${id}/equipment/fridge_before`, { headers: { cookie: `__Host-pt_session=${staffToken}` } });
+  check('the team can open an equipment photo', g.status === 200, g.status);
+  g = await fetch(`${BASE}/api/store-photos/${id}/equipment/fridge_before`, { headers: { cookie: `__Host-pt_session=${otherToken}` } });
+  check("another team cannot open an equipment photo (403)", g.status === 403, g.status);
+  const backwards = (() => { try { sql(`UPDATE store_photos SET ended_at = '2000-01-01T00:00:00Z' WHERE id = ${q(id ?? '')}`); return 'updated'; }
+    catch (e) { return `${e.message} ${e.stdout ?? ''} ${e.stderr ?? ''}`; } })();
+  check('database refuses a stop time before the start', /STORE_TIMER/.test(backwards), backwards);
+
+  // "ลบ" under every photo: an equipment photo, or the store-front photo = the whole store
+  const fileExists = (k) => { try { wrangler(['r2', 'object', 'get', `pretrip-inspection-photos/${k}`, '--local', '--pipe']); return true; } catch { return false; } };
+  const rackKey = sql(`SELECT r2_key FROM store_equipment_photos WHERE store_photo_id = ${q(id ?? '')} AND slot = 'rack_after'`)[0]?.r2_key;
+  r = await other('DELETE', `/api/store-photos/${id}/equipment/rack_after`);
+  check("another team cannot delete an equipment photo (403)", r.st === 403, r);
+  r = await staff('DELETE', `/api/store-photos/${id}/equipment/rack_after`);
+  check('the team deletes an equipment photo (row and file)', r.st === 200 && !r.j?.equipment?.rack_after && !!rackKey && !fileExists(rackKey), r);
+  r = await staff('DELETE', `/api/store-photos/${id}/equipment/rack_after`);
+  check('deleting it again says it is gone (404)', r.st === 404, r);
+  // "ลบ" the store-front photo: only the photo goes — the store, arrival time, timer and equipment photos stay
+  const frontKey = keyNow();
+  const before2 = sql(`SELECT taken_at, started_at, ended_at FROM store_photos WHERE id = ${q(id ?? '')}`)[0];
+  r = await other('DELETE', `/api/store-photos/${id}/image`);
+  check("another team cannot delete the store-front photo (403)", r.st === 403, r);
+  r = await staff('DELETE', `/api/store-photos/${id}/image`);
+  const after2 = sql(`SELECT r2_key, taken_at, started_at, ended_at, (SELECT count(*) FROM store_equipment_photos WHERE store_photo_id = ${q(id ?? '')}) AS eq
+                        FROM store_photos WHERE id = ${q(id ?? '')}`)[0];
+  check('deleting the store-front photo keeps the store (arrival, timer, equipment); the file is gone',
+    r.st === 200 && r.j?.has_photo === false && !!after2 && after2.r2_key === null && after2.taken_at === before2?.taken_at
+    && after2.started_at === before2?.started_at && after2.ended_at === before2?.ended_at && after2.eq === 1 && !!frontKey && !fileExists(frontKey), { r, after2 });
+  g = await image(staffToken, id);
+  check('a store without a front photo answers 404 for the picture', g.status === 404, g.status);
+  r = await staff('DELETE', `/api/store-photos/${id}/image`);
+  check('deleting it again says it is gone (404)', r.st === 404, r);
+  r = await staff('GET', '/api/store-photos');
+  check('the store is still in the team list', r.st === 200 && (r.j?.rows ?? []).some((x) => x.id === id && x.has_photo === false), r);
+  r = await put(staffToken, '/image');
+  check('a new store-front photo can be taken after deleting', r.st === 200 && r.j?.has_photo === true && !!keyNow(), r);
+
+  // ประเภทร้าน + จำนวนลังที่ต้องส่ง
+  r = await staff('PATCH', `/api/store-photos/${id}`, { store_type: 'wholesale', cases: '25' });
+  check('store type and cases saved', r.st === 200 && r.j?.store_type === 'wholesale' && r.j?.cases === 25, r);
+  r = await staff('GET', '/api/store-photos');
+  check('the team list shows the store type and cases', (r.j?.rows ?? []).some((x) => x.id === id && x.store_type === 'wholesale' && x.cases === 25), r);
+  r = await staff('PATCH', `/api/store-photos/${id}`, { store_type: 'bar', cases: 5 });
+  check('an unknown store type is refused', r.st === 400, r);
+  r = await staff('PATCH', `/api/store-photos/${id}`, { store_type: 'hotel', cases: '-3' });
+  check('cases must be a whole number', r.st === 400, r);
+  r = await other('PATCH', `/api/store-photos/${id}`, { store_type: 'hotel', cases: 1 });
+  check("another team cannot change the store info (403)", r.st === 403, r);
+  r = await staff('PATCH', `/api/store-photos/${id}`, { store_type: '', cases: '' });
+  check('both can be cleared again', r.st === 200 && r.j?.store_type === null && r.j?.cases === null, r);
+  const badType = (() => { try { sql(`UPDATE store_photos SET store_type = 'bar' WHERE id = ${q(id ?? '')}`); return 'updated'; } catch (e) { return `${e.message} ${e.stdout ?? ''} ${e.stderr ?? ''}`; } })();
+  check('database refuses an unknown store type', /CHECK|constraint/i.test(badType), badType);
+
+  // after "จบงาน" nothing changes any more
+  if (!hadTrip) {
+    r = await staff('POST', `/api/trip-activities/${tripId}/end`, {});
+    check('work ends once no store is being timed', r.st === 200, r);
+    r = await put(staffToken, '/equipment/rack_before');
+    check('after "จบงาน" store photos cannot change (409)', r.st === 409 && /จบงาน/.test(r.j?.error ?? ''), r);
+    r = await post(staffToken, jpg);
+    if (r.j?.id) created.storePhotos.push(r.j.id);
+    check('after "จบงาน" no store can be added (409)', r.st === 409, r);
+  }
+}
+
+/** ส่งมอบเงินที่สาขา: one server-time stamp per work day, team only, "กดผิด" removes it (runs after the store tests ended the work) */
+async function moneyTests(admin, staffToken, otherToken) {
+  section('money handover (ส่งมอบเงินที่สาขา)');
+  const staff = api(staffToken), other = api(otherToken);
+  const trip = sql(`SELECT id, work_started_at, work_ended_at FROM trip_activities WHERE activity_date = ${q(TODAY)} AND vehicle_id = (SELECT id FROM vehicles WHERE plate = '70 1234')`)[0];
+  if (!trip) { check('a work day exists for the money tests', false, 'no trip for 70 1234 today'); return; }
+  const path = `/api/trip-activities/${trip.id}/money`;
+  const had = sql(`SELECT handed_at FROM trip_money_handovers WHERE trip_activity_id = ${q(trip.id)}`)[0];
+  if (had) { check('no stamp left from before (skipped: a real stamp exists today)', true); return; }
+
+  let r = await staff('GET', path);
+  check('no stamp yet → null', r.st === 200 && r.j?.money === null, r);
+  const t0 = Date.now();
+  r = await staff('POST', path);
+  check('stamp = server time now, with who pressed it', r.st === 200 && Math.abs(Date.parse(r.j?.money?.handed_at) - t0) < 60_000 && /^\d{2}:\d{2}$/.test(r.j?.money?.time ?? '') && !!r.j?.money?.by, r);
+  if (trip.work_ended_at) check('allowed after "จบงาน" too', r.st === 200, r);
+  r = await staff('POST', path);
+  check('a second press is refused (409), the first time stays', r.st === 409 && /ส่งมอบเงินไปแล้ว/.test(r.j?.error ?? ''), r);
+  check('one row per work day', sql(`SELECT count(*) AS n FROM trip_money_handovers WHERE trip_activity_id = ${q(trip.id)}`)[0]?.n === 1);
+  r = await other('POST', path);
+  check('another team cannot stamp (403)', r.st === 403, r);
+  r = await other('GET', path);
+  check('another team cannot read it (403)', r.st === 403, r);
+  r = await other('DELETE', path);
+  check('another team cannot remove it (403)', r.st === 403, r);
+  r = await admin('GET', path);
+  check('admin can read it', r.st === 200 && !!r.j?.money, r);
+  r = await admin('DELETE', path);
+  check('admin cannot remove it (staff only)', r.st === 403, r);
+  r = await staff('DELETE', path);
+  check('"กดผิด" removes the stamp', r.st === 200 && r.j?.money === null, r);
+  check('row gone, audit kept', sql(`SELECT (SELECT count(*) FROM trip_money_handovers WHERE trip_activity_id = ${q(trip.id)}) AS n,
+      (SELECT count(*) FROM audit_log WHERE entity = 'trip_money_handovers' AND entity_id = ${q(trip.id)}) AS a`)[0]?.a >= 2);
+  r = await staff('DELETE', path);
+  check('removing again → 404', r.st === 404, r);
+  r = await staff('POST', path);
+  check('can be pressed again after "กดผิด"', r.st === 200 && !!r.j?.money, r);
+  r = await staff('POST', '/api/trip-activities/no-such-trip/money');
+  check('unknown work day → 404', r.st === 404, r);
+  // leave nothing behind on a work day the tests did not create
+  if (!created.trips.includes(trip.id)) sql(`DELETE FROM trip_money_handovers WHERE trip_activity_id = ${q(trip.id)}`);
+}
+
+/** admin home → ข้อมูลเวลาร้านค้า: GET /api/admin/store-log (runs after the store and money tests) */
+async function storeLogTests(admin, staff) {
+  section('admin store log (ข้อมูลเวลาร้านค้า)');
+  let r = await staff('GET', `/api/admin/store-log?from=${TODAY}&to=${TODAY}`);
+  check('staff cannot open the admin store log (403)', r.st === 403, r);
+  r = await admin('GET', '/api/admin/store-log?from=2026-11-x&to=2026-11-20');
+  check('a bad date is refused (400)', r.st === 400, r);
+  r = await admin('GET', '/api/admin/store-log?from=2026-11-20&to=2026-11-01');
+  check('from after to is refused (400)', r.st === 400, r);
+  r = await admin('GET', '/api/admin/store-log?from=2026-10-01&to=2026-11-20');
+  check('more than 31 days is refused (400)', r.st === 400 && /31/.test(r.j?.error ?? ''), r);
+  r = await admin('GET', `/api/admin/store-log?from=${TODAY}&to=${TODAY}`);
+  const day = r.j?.days?.find((d) => d.plate === '70 1234');
+  const trip = sql(`SELECT id FROM trip_activities WHERE activity_date = ${q(TODAY)} AND vehicle_id = (SELECT id FROM vehicles WHERE plate = '70 1234')`)[0];
+  check("today's work day of 70 1234 is listed with its work times", r.st === 200 && r.j?.money === true && !!day && day.trip_id === trip?.id && !!day.work_started_at, r.j);
+  const kept = created.storePhotos.filter((id) => sql(`SELECT 1 AS x FROM store_photos WHERE id = ${q(id)}`).length);
+  check("that day's stores are all there, in arrival order", !!day && kept.every((id) => day.stores.some((s) => s.id === id))
+    && day.stores.every((s, i, a) => !i || a[i - 1].taken_at <= s.taken_at), day?.stores?.map((s) => s.id));
+  const st = day?.stores?.find((s) => s.equipment && Object.keys(s.equipment).length);
+  check('a store carries its timer, type, cases and equipment photos', !!day && day.stores.every((s) => 'started_at' in s && 'store_type' in s && 'cases' in s && 'equipment' in s) && (!kept.length || !!st), st);
+  const stamp = trip && sql(`SELECT handed_at FROM trip_money_handovers WHERE trip_activity_id = ${q(trip.id)}`)[0];
+  check('the money stamp of that day is shown', !stamp || day?.money?.handed_at === stamp.handed_at, day?.money);
+  r = await admin('GET', '/api/admin/store-log?from=2000-01-01&to=2000-01-31');
+  check('a range with no work → empty list', r.st === 200 && Array.isArray(r.j?.days) && r.j.days.length === 0, r);
+}
+
 /** first passwords set by an admin: simple allowed (123456), always "must change at first sign-in" */
 async function firstPasswordTests(admin) {
   section('first passwords (admin-set, e.g. 123456)');
@@ -571,6 +823,9 @@ async function main() {
   await timerTests(admin, staff, api(newSession('staff2')));
   await vehicleCheckTests(staff);
   await photoTests(staffToken);
+  await storePhotoTests(admin, staffToken, newSession('staff2'));
+  await moneyTests(admin, staffToken, newSession('staff2'));
+  await storeLogTests(admin, staff);
   await firstPasswordTests(admin);
   await vehicleTests(admin);
 }

@@ -19,6 +19,7 @@ import { LICENSE_REQUIRED, readLicenseSkip, writeLicenseSkip, type LicenseInfo }
 import { errMsg } from './lib/utils';
 import { LicenseBanner, LicenseOnboarding, LicensePage } from './pages/LicensePage';
 import { PpePage } from './pages/PpePage';
+import { StoreTimeLogPage } from './pages/StoreTimeLogPage';
 import { TimeActivitiesPage } from './pages/TimeActivitiesPage';
 import { VehiclePage } from './pages/VehiclePage';
 
@@ -34,9 +35,15 @@ const WORK_TABS: TabDef[] = [
     render: (c) => <TimeActivitiesPage sub="work" goVehicle={() => c.go('veh')} /> },
   // stores today's vehicle must deliver to (admin imports the plan from SAP) — only when the storeDelivery switch is on
   // (hidden in version 1). The store-visit timer (TimeActivitiesPage sub="store") stays hidden for now.
-  ...(FEATURES.storeDelivery ? [
+  // switched off for now (FEATURES.staffStores) while the store workflow is redesigned — kept in the code
+  ...(FEATURES.storeDelivery && FEATURES.staffStores ? [
     { key: 'time-store', parent: 'time', path: '/time-activities/stores', label: 'ร้านค้าที่ต้องส่ง', title: 'ร้านค้าที่ต้องส่ง', icon: StoreIcon,
       render: (c) => <Suspense fallback={<div className="empty">กำลังโหลด…</div>}><DeliveryList goVehicle={() => c.go('veh')} goWork={() => c.go('time-work')} /></Suspense> },
+  ] satisfies TabDef[] : []),
+  // new store-time page (built from scratch, contents to be defined) — staging only for now (FEATURES.storeLog)
+  ...(FEATURES.storeLog ? [
+    { key: 'time-store-log', parent: 'time', path: '/time-activities/store-log', label: 'บันทึกเวลาร้านค้า', title: 'บันทึกเวลาร้านค้า', icon: StoreIcon,
+      render: (c) => <StoreTimeLogPage goVehicle={() => c.go('veh')} goWork={() => c.go('time-work')} /> },
   ] satisfies TabDef[] : []),
 ];
 

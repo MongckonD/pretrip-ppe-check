@@ -15,6 +15,31 @@ export const FEATURES = {
   storeDelivery: on(import.meta.env.VITE_FEATURE_STORE_DELIVERY),
   /** store-delivery timer (จับเวลาร้านค้า, table store_visits): on since version 1.2.0 (needs the Worker var FEATURE_STORE_TIMER too) */
   storeTimer: on(import.meta.env.VITE_FEATURE_STORE_TIMER),
+  /**
+   * admin home "ร้านค้าที่ต้องส่ง" block (import / add / clear the delivery plan).
+   * Switched off on the live site 2026-11-26 at the supervisor's request — the code and the data stay; set to 1 to bring it back.
+   */
+  adminPlan: on(import.meta.env.VITE_FEATURE_ADMIN_PLAN),
+  /**
+   * staff Time activities → "ร้านค้าที่ต้องส่ง" sub-tab (store list + store timer, linked to the work timer).
+   * Switched off 2026-11-26 at the supervisor's request while the workflow is redesigned — code and data kept; 1 = show again.
+   */
+  staffStores: on(import.meta.env.VITE_FEATURE_STAFF_STORES),
+  /**
+   * store reports: admin home "เวลาส่งสินค้าที่ร้าน" and the Data page "DATA ร้านค้า" tab.
+   * Switched off 2026-11-26 together with adminPlan / staffStores — code and data kept; 1 = show again.
+   */
+  storeReports: on(import.meta.env.VITE_FEATURE_STORE_REPORTS),
+  /**
+   * staff Time activities → "บันทึกเวลาร้านค้า": the new store-time page (from scratch, contents to be defined).
+   * On since 2026-11-29 (live, staging and local development).
+   */
+  storeLog: on(import.meta.env.VITE_FEATURE_STORE_LOG),
+  /**
+   * work page "ส่งมอบเงินที่สาขา": a time stamp (server time) under the work clock.
+   * On since 2026-11-29 (live, staging and local development).
+   */
+  moneyHandover: on(import.meta.env.VITE_FEATURE_MONEY_HANDOVER),
 } as const;
 
 /**

@@ -7,6 +7,16 @@ interface ImportMetaEnv {
   readonly VITE_FEATURE_STORE_DELIVERY?: string;
   /** '1' = จับเวลาร้านค้า (dev only, never on the live site) */
   readonly VITE_FEATURE_STORE_TIMER?: string;
+  /** admin home "ร้านค้าที่ต้องส่ง" block (delivery plan) */
+  readonly VITE_FEATURE_ADMIN_PLAN?: string;
+  /** staff "ร้านค้าที่ต้องส่ง" sub-tab (store list + store timer) */
+  readonly VITE_FEATURE_STAFF_STORES?: string;
+  /** store reports: admin home "เวลาส่งสินค้าที่ร้าน" + Data "DATA ร้านค้า" */
+  readonly VITE_FEATURE_STORE_REPORTS?: string;
+  /** new staff "บันทึกเวลาร้านค้า" page (staging only for now) */
+  readonly VITE_FEATURE_STORE_LOG?: string;
+  /** "ส่งมอบเงินที่สาขา" time stamp on the work page (staging only for now) */
+  readonly VITE_FEATURE_MONEY_HANDOVER?: string;
 }
 interface ImportMeta {
   readonly env: ImportMetaEnv;

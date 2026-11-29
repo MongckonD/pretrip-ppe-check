@@ -16,6 +16,10 @@ export interface Env {
   FEATURE_STORE_DELIVERY?: string;
   /** "1" = store timer (จับเวลาร้านค้า, store_visits) API on; needs FEATURE_STORE_DELIVERY too — otherwise 404 */
   FEATURE_STORE_TIMER?: string;
+  /** "1" = บันทึกเวลาร้านค้า (store_photos, migration 0028) API on — staging only for now; otherwise 404 */
+  FEATURE_STORE_LOG?: string;
+  /** "1" = ส่งมอบเงินที่สาขา (trip_money_handovers, migration 0032) API on — staging only for now; otherwise 404 */
+  FEATURE_MONEY_HANDOVER?: string;
 }
 
 export interface Ctx {

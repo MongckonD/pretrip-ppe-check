@@ -17,7 +17,8 @@
     "db:migrate:remote": "wrangler d1 migrations apply pretrip-ppe --remote",
     "cf-types": "wrangler types worker/worker-configuration.d.ts",
     "deploy": "npm run build && wrangler deploy",
-    "deploy:staging": "npm run build && wrangler deploy --env staging"
+    "deploy:staging": "npm run build:staging && wrangler deploy --env staging",
+    "build:staging": "node tests/no-popups.mjs && tsc -b && vite build --mode staging"
   },
   "dependencies": {
     "react": "^18.3.1",
