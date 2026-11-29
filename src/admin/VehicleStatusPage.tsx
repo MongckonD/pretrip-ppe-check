@@ -130,7 +130,7 @@ export function VehicleStatusPage() {
   const quick = (from: string, to: string) => search({ ...draft, from, to });
   const set = <K extends keyof Filters>(k: K, v: Filters[K]) => setDraft((f) => ({ ...f, [k]: v }));
   const plateOpts = useMemo(() => [...vehicles].sort((a, b) => a.plate.localeCompare(b.plate, 'th')).map((v) => ({ value: v.plate })), [vehicles]);
-  const peopleOpts = useMemo(() => employees.filter((e) => e.name).map((e) => ({ value: e.name, label: e.code ? `${e.name} (${e.code})` : e.name })), [employees]);
+  const peopleOpts = useMemo(() => employees.filter((e) => e.name && !e.hidden).map((e) => ({ value: e.name, label: e.code ? `${e.name} (${e.code})` : e.name })), [employees]);
 
   async function run(id: string, fn: () => Promise<void>, ok: string) {
     setBusy(id);

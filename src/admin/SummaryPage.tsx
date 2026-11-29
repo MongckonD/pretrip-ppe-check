@@ -120,7 +120,7 @@ export function SummaryPage() {
   // dropdown choices: every vehicle / every employee (not only those in the current results)
   const { vehicles, employees } = useMaster();
   const plateOpts = useMemo(() => [...vehicles].sort((a, b) => a.plate.localeCompare(b.plate, 'th')).map((v) => ({ value: v.plate })), [vehicles]);
-  const peopleOpts = useMemo(() => employees.filter((e) => e.name).map((e) => ({ value: e.name, label: e.code ? `${e.name} (${e.code})` : e.name })), [employees]);
+  const peopleOpts = useMemo(() => employees.filter((e) => e.name && !e.hidden).map((e) => ({ value: e.name, label: e.code ? `${e.name} (${e.code})` : e.name })), [employees]);
   const box = (k: 'plate' | 'dman' | 'h1' | 'h2', label: string, withNone: boolean) => (
     <div className="rp-field">
       <span className="ro-label">{label}</span>
