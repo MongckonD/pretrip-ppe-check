@@ -94,7 +94,7 @@ export function dateFilter(url: URL): { sql: string; args: string[] } {
 
 export async function getMaster({ env }: Ctx) {
   const [emps, vehs, items, ppe, slots, roles, areas] = await env.DB.batch([
-    env.DB.prepare(`SELECT id, name, coalesce(role, '') AS role, active, coalesce(emp_code, '') AS code FROM employees ORDER BY id`),
+    env.DB.prepare(`SELECT id, name, coalesce(role, '') AS role, active, coalesce(emp_code, '') AS code, hidden FROM employees ORDER BY id`),
     env.DB.prepare(`SELECT id, plate, type, active FROM vehicles ORDER BY plate`),
     env.DB.prepare(`SELECT item_no, name, hint, active FROM check_items ORDER BY item_no`),
     env.DB.prepare(`SELECT code, name, sort_order, active FROM ppe_items ORDER BY sort_order, code`),
@@ -105,7 +105,7 @@ export async function getMaster({ env }: Ctx) {
   type R = Record<string, unknown>;
   const b = (r: R, k: string) => ({ ...r, [k]: r[k] === 1 });
   return json({
-    employees: (emps.results as R[]).map((r) => b(r, 'active')),
+    employees: (emps.results as R[]).map((r) => b(b(r, 'active'), 'hidden')),
     vehicles: (vehs.results as R[]).map((r) => b(r, 'active')),
     checkItems: (items.results as R[]).map((r) => b(r, 'active')),
     ppeItems: (ppe.results as R[]).map((r) => b(r, 'active')),

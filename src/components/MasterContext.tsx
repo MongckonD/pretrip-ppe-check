@@ -7,6 +7,9 @@ import type { Employee, Master } from '../lib/types';
  */
 export interface MasterCtx extends Master {
   reload: () => Promise<void>;
+  /** employees shown in lists and report filters (not hidden) */
+  visibleEmployees: Employee[];
+  /** employees that can be picked (active and not hidden) */
   activeEmployees: Employee[];
   /** name; falls back to the employee code when the name is empty */
   nameOf: (id?: string | null) => string;
@@ -32,7 +35,8 @@ export function buildMasterCtx(m: Master, reload: () => Promise<void>): MasterCt
   return {
     ...m,
     reload,
-    activeEmployees: m.employees.filter((e) => e.active),
+    visibleEmployees: m.employees.filter((e) => !e.hidden),
+    activeEmployees: m.employees.filter((e) => e.active && !e.hidden),
     nameOf: (id) => {
       if (!id) return '-';
       const e = byId.get(id);

@@ -729,6 +729,24 @@ async function storeLogTests(admin, staff) {
   check('a range with no work → empty list', r.st === 200 && Array.isArray(r.j?.days) && r.j.days.length === 0, r);
 }
 
+/** ซ่อนพนักงาน (migration 0033): hidden stays in the master data (flag only), sign-in / work keep going */
+async function hiddenEmployeeTests(staff) {
+  section('hidden employee (employees.hidden)');
+  sql(`UPDATE employees SET hidden = 1 WHERE id = 'EMP01'`);
+  try {
+    let r = await staff('GET', '/api/master');
+    const e = r.j?.employees?.find((x) => x.id === 'EMP01');
+    check('a hidden employee is still in the master data, marked hidden', r.st === 200 && e?.hidden === true, e);
+    check('the others are not hidden', r.j?.employees?.filter((x) => x.id !== 'EMP01').every((x) => x.hidden === false), r.j?.employees?.map((x) => x.hidden));
+    r = await staff('GET', '/api/me');
+    check("the hidden employee's account keeps working", r.st === 200, r);
+    const bad = (() => { try { sql(`UPDATE employees SET hidden = 2 WHERE id = 'EMP01'`); return 'updated'; } catch (err) { return `${err.message} ${err.stdout ?? ''} ${err.stderr ?? ''}`; } })();
+    check('hidden takes only 0 / 1', /CHECK|constraint/i.test(bad), bad);
+  } finally {
+    sql(`UPDATE employees SET hidden = 0 WHERE id = 'EMP01'`);
+  }
+}
+
 /** first passwords set by an admin: simple allowed (123456), always "must change at first sign-in" */
 async function firstPasswordTests(admin) {
   section('first passwords (admin-set, e.g. 123456)');
@@ -826,6 +844,7 @@ async function main() {
   await storePhotoTests(admin, staffToken, newSession('staff2'));
   await moneyTests(admin, staffToken, newSession('staff2'));
   await storeLogTests(admin, staff);
+  await hiddenEmployeeTests(staff);
   await firstPasswordTests(admin);
   await vehicleTests(admin);
 }

@@ -31,7 +31,7 @@ export function SettingsPage() {
   const master = useMaster();
   const me = useMe();
   const toast = useToast();
-  const [emps, setEmps] = useState<Employee[]>(master.employees);
+  const [emps, setEmps] = useState<Employee[]>(master.visibleEmployees);
   const [vehs, setVehs] = useState<Vehicle[]>(master.vehicles);
   const [newPlate, setNewPlate] = useState('');
   const [newType, setNewType] = useState('');
@@ -44,8 +44,8 @@ export function SettingsPage() {
   const dirtyEmp = useRef(new Set<string>());
   const dirtyVeh = useRef(new Set<string>());
 
-  useEffect(() => setEmps((prev) => master.employees.map((m) =>
-    dirtyEmp.current.has(m.id) ? prev.find((p) => p.id === m.id) ?? m : m)), [master.employees]);
+  useEffect(() => setEmps((prev) => master.visibleEmployees.map((m) =>
+    dirtyEmp.current.has(m.id) ? prev.find((p) => p.id === m.id) ?? m : m)), [master.visibleEmployees]);
   // no delete: a vehicle / employee no longer used is switched off (its history stays); every vehicle is listed, on and off
   useEffect(() => setVehs((prev) => master.vehicles.map((m) =>
     dirtyVeh.current.has(m.id) ? prev.find((p) => p.id === m.id) ?? m : m)), [master.vehicles]);
