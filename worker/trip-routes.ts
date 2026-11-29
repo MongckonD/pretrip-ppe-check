@@ -109,6 +109,15 @@ export async function endWork({ env, actor, params }: Ctx) {
       WHERE sv.trip_activity_id = ?1 AND sv.status = 'open'`,
   ).bind(id).first<{ store: string }>();
   if (open) throw conflict(`ยังส่ง ${open.store} ไม่เสร็จ — จบร้านนั้นและบันทึกก่อน จึงจะจบงานได้`);
+  // บันทึกเวลาร้านค้า (store_photos, only where FEATURE_STORE_LOG is on): a store whose timer still runs blocks "จบงาน"
+  if (env.FEATURE_STORE_LOG === '1') {
+    const running = await env.DB.prepare(
+      `SELECT (SELECT count(*) FROM store_photos x WHERE x.photo_date = p.photo_date AND x.vehicle_id = p.vehicle_id AND x.taken_at <= p.taken_at) AS n
+         FROM trip_activities t JOIN store_photos p ON p.photo_date = t.activity_date AND p.vehicle_id = t.vehicle_id
+        WHERE t.id = ?1 AND p.started_at IS NOT NULL AND p.ended_at IS NULL LIMIT 1`,
+    ).bind(id).first<{ n: number }>();
+    if (running) throw conflict(`ยังจับเวลาในร้านที่ ${running.n} อยู่ — หยุดจับเวลาร้านนั้นก่อน จึงจะจบงานได้`);
+  }
   const now = new Date().toISOString();
   await env.DB.batch([
     env.DB.prepare(

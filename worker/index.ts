@@ -15,6 +15,8 @@ import * as trip from './trip-routes';
 import * as imp from './import-routes';
 import * as dp from './delivery-routes';
 import * as sv from './store-visit-routes';
+import * as sp from './store-photo-routes';
+import * as money from './money-routes';
 
 /**
  * true  = staff must send a driving-licence photo before using anything else (no skipping)
@@ -73,6 +75,22 @@ const ROUTES: Route[] = [
   { m: 'DELETE', re: /^\/api\/store-visits$/, h: sv.devResetStoreVisits },
   { m: 'DELETE', re: /^\/api\/store-visits\/([^/]+)$/, h: sv.deleteStoreVisit },
 
+  // บันทึกเวลาร้านค้า: store-front photos of the team (FEATURE_STORE_LOG)
+  { m: 'GET', re: /^\/api\/store-photos$/, h: sp.listStorePhotos },
+  { m: 'POST', re: /^\/api\/store-photos$/, h: sp.addStorePhoto },
+  { m: 'GET', re: /^\/api\/store-photos\/([^/]+)\/image$/, h: sp.getStorePhoto },
+  { m: 'PUT', re: /^\/api\/store-photos\/([^/]+)\/image$/, h: sp.replaceStorePhoto },
+  { m: 'PATCH', re: /^\/api\/store-photos\/([^/]+)$/, h: sp.saveStoreInfo },
+  { m: 'POST', re: /^\/api\/store-photos\/([^/]+)\/start$/, h: sp.startStoreTimer },
+  { m: 'POST', re: /^\/api\/store-photos\/([^/]+)\/end$/, h: sp.endStoreTimer },
+  { m: 'POST', re: /^\/api\/store-photos\/([^/]+)\/resume$/, h: sp.resumeStoreTimer },
+  { m: 'PUT', re: /^\/api\/store-photos\/([^/]+)\/equipment\/([a-z_]+)$/, h: sp.putEquipmentPhoto },
+  { m: 'GET', re: /^\/api\/store-photos\/([^/]+)\/equipment\/([a-z_]+)$/, h: sp.getEquipmentPhoto },
+  { m: 'DELETE', re: /^\/api\/store-photos\/([^/]+)\/equipment\/([a-z_]+)$/, h: sp.deleteEquipmentPhoto },
+  { m: 'DELETE', re: /^\/api\/store-photos\/([^/]+)\/image$/, h: sp.deleteStoreFrontPhoto },
+  // admin home → ข้อมูลเวลาร้านค้า (date range, at most 31 days)
+  { m: 'GET', re: /^\/api\/admin\/store-log$/, h: sp.adminStoreLog },
+
   { m: 'GET', re: /^\/api\/master$/, h: r.getMaster },
   { m: 'PUT', re: /^\/api\/employees\/([^/]+)$/, h: r.putEmployee },
   { m: 'PUT', re: /^\/api\/vehicles$/, h: r.putVehicle },
@@ -97,6 +115,10 @@ const ROUTES: Route[] = [
   { m: 'DELETE', re: /^\/api\/trip-activities\/([^/]+)$/, h: trip.deleteTripActivity },
   { m: 'POST', re: /^\/api\/trip-activities\/start$/, h: trip.startWork },
   { m: 'POST', re: /^\/api\/trip-activities\/([^/]+)\/end$/, h: trip.endWork },
+  // ส่งมอบเงินที่สาขา: a time stamp on the work day (FEATURE_MONEY_HANDOVER)
+  { m: 'GET', re: /^\/api\/trip-activities\/([^/]+)\/money$/, h: money.getMoneyHandover },
+  { m: 'POST', re: /^\/api\/trip-activities\/([^/]+)\/money$/, h: money.stampMoneyHandover },
+  { m: 'DELETE', re: /^\/api\/trip-activities\/([^/]+)\/money$/, h: money.undoMoneyHandover },
 
   { m: 'POST', re: /^\/api\/photos$/, h: r.uploadPhoto },
   { m: 'POST', re: /^\/api\/photos\/delete$/, h: r.deletePhotos },

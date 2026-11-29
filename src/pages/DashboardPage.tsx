@@ -1,7 +1,8 @@
 /**
  * Admin "ภาพรวม" (/admin/overview): the chosen month at a glance (no comparison with other months).
  *   KPIs · daily trend (pass / fail, % PPE ครบ) · items that fail most ·
- *   vehicles to watch · PPE items missing most (+ who) · average work hours per vehicle.
+ *   vehicles to watch · PPE items missing most (+ who) · average work hours per vehicle ·
+ *   work hours per person (total + average per day).
  * Details live in the other tabs (สถานะรถ, PPE, สรุป). Every box has its own CSV download (opens in Excel)
  * with the RECORDS behind the numbers — plate, date, people (code + name), failed items, missing PPE — not only counts.
  */
@@ -101,6 +102,33 @@ export function DashboardPage({ month, setMonth }: { month: string; setMonth: (m
     return { failItems, failPlates, ppeMissing, hours };
   }, [cur, checkItems, ppeItems]);
 
+  /*
+   * work hours per person: every finished work day counts for the whole crew of that day's vehicle check
+   * (D-Man + Helper 1 + Helper 2) — the same rule as "ชั่วโมงรวมของพนักงาน" on the สรุป page.
+   * Built from the data already loaded for this month: no extra database reads.
+   */
+  const people = useMemo(() => {
+    if (!cur) return null;
+    const byCheck = new Map(cur.veh.map((r) => [r.id, r]));
+    const byDayPlate = new Map(cur.veh.map((r) => [`${r.inspect_date}|${r.plate}`, r]));
+    const m = new Map<string, { min: number; days: number }>();
+    for (const t of cur.trips) {
+      if (!t.work_ended_at) continue;
+      const c = (t.vehicle_inspection_id && byCheck.get(t.vehicle_inspection_id)) || byDayPlate.get(`${t.activity_date}|${t.plate}`);
+      const crew = new Set([c?.dman_id ?? t.dman_id, c?.helper1_id, c?.helper2_id].filter((x): x is string => !!x));
+      for (const id of crew) {
+        const x = m.get(id) ?? { min: 0, days: 0 };
+        x.min += t.work_minutes ?? 0; x.days++;
+        m.set(id, x);
+      }
+    }
+    const rows = [...m.entries()].map(([id, x]) => ({ id, label: nameOf(id) || id, code: codeOf(id), total: x.min, days: x.days, avg: x.min / x.days }));
+    return {
+      total: [...rows].sort((a, b) => b.total - a.total),
+      avg: [...rows].sort((a, b) => b.avg - a.avg),
+    };
+  }, [cur, nameOf, codeOf]);
+
   /** CSV that opens in Excel: overview-2026-11-<name>.csv */
   const dl = (name: string, rows: (string | number)[][]) => downloadText(`overview-${month}-${name}.csv`, toCsv(rows));
 
@@ -171,6 +199,12 @@ export function DashboardPage({ month, setMonth }: { month: string; setMonth: (m
       })]);
   };
 
+  /** one row per person: days, total and average hours of the month */
+  const peopleCsv = () => people && dl('staff-hours', [
+    ['รหัสพนักงาน', 'ชื่อพนักงาน', 'วันทำงาน', 'ชั่วโมงรวม (ชม:นาที)', 'นาทีรวม', 'เฉลี่ย/วัน (ชม:นาที)'],
+    ...people.total.map((p) => [p.code, p.label, p.days, hm(p.total), Math.round(p.total), hm(p.avg)]),
+  ]);
+
   return (
     <>
       <section className="panel ov-head">
@@ -240,6 +274,17 @@ export function DashboardPage({ month, setMonth }: { month: string; setMonth: (m
           <Rank title="ชั่วโมงทำงานเฉลี่ย/วัน รายคัน" rows={ranks.hours.map((h) => ({ label: h.label, n: h.n, text: hm(h.n), sub: `${h.days} วัน` }))}
             color="var(--pass)" empty="ยังไม่มีวันที่จบงาน"
             onDownload={hoursCsv} />
+        </div>
+      )}
+      {/* work report per person (same hours as the สรุป page "ชั่วโมงรวมของพนักงาน") */}
+      {people && (
+        <div className="two ov-two">
+          <Rank title="ชั่วโมงทำงานรวม รายคน" sub="ทั้งเดือน"
+            rows={people.total.map((p) => ({ label: p.label, n: p.total, text: hm(p.total), sub: `${p.days} วัน` }))}
+            color="#2563EB" empty="ยังไม่มีวันที่จบงาน" onDownload={peopleCsv} />
+          <Rank title="ชั่วโมงทำงานเฉลี่ย/วัน รายคน"
+            rows={people.avg.map((p) => ({ label: p.label, n: p.avg, text: hm(p.avg), sub: `${p.days} วัน` }))}
+            color="#0D9488" empty="ยังไม่มีวันที่จบงาน" onDownload={peopleCsv} />
         </div>
       )}
     </>

@@ -9,6 +9,8 @@
  */
 import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import { ConfirmButton } from '../components/ConfirmButton';
+import { MoneyHandover } from '../components/MoneyHandover';
+import { FEATURES } from '../lib/features';
 import { RefreshButton } from '../components/RefreshButton';
 import { ReadOnlyField, thaiDay, useNow } from '../components/Fields';
 import { useMaster } from '../components/MasterContext';
@@ -157,7 +159,7 @@ export function TimeActivitiesPage({ sub, goVehicle }: { sub: 'work' | 'store'; 
             </div>
             {endBlocked && (
               <div className="st-locked" role="alert">
-                <span><b>ยังจบงานไม่ได้</b> — {endBlocked} (ที่หน้า "ร้านค้าที่ต้องส่ง")</span>
+                <span><b>ยังจบงานไม่ได้</b> — {endBlocked} (ที่หน้า "{FEATURES.storeLog ? 'บันทึกเวลาร้านค้า' : 'ร้านค้าที่ต้องส่ง'}")</span>
               </div>
             )}
             {/* tap twice (never a pop-up: some browsers block them and answer "no" silently) */}
@@ -172,6 +174,9 @@ export function TimeActivitiesPage({ sub, goVehicle }: { sub: 'work' | 'store'; 
           </div>
         )}
       </section>
+
+      {/* box 3: time stamp when the money is handed over at the branch (staging only for now) */}
+      {FEATURES.moneyHandover && <MoneyHandover trip={trip} />}
       </>)}
     </>
   );

@@ -171,3 +171,54 @@ export interface DeliveryImportResult {
   };
 }
 export interface DeliveryAddIn { date: string; plate: string; code: string; name: string; type: string; cases: string; bill: string }
+
+/** ส่งมอบเงินที่สาขา: the time stamp of a work day (server time) */
+export interface MoneyHandover { handed_at: string; time: string; by: string }
+
+/** บันทึกเวลาร้านค้า: before / after photos of the equipment inside a store */
+export type StoreEquipSlot = 'fridge_before' | 'fridge_after' | 'rack_before' | 'rack_after';
+export interface StoreEquipPhoto { taken_at: string; time: string; by: string; url: string }
+/** บันทึกเวลาร้านค้า: one store of the team's vehicle today (arrival = store-front photo, server time) */
+export interface StorePhoto {
+  id: string;
+  /** arrival: UTC ISO, server clock */
+  taken_at: string;
+  /** Thai HH:MM of the arrival */
+  time: string;
+  /** who added the store (display name) */
+  by: string;
+  /** the store-front picture ('' after it was deleted — the store stays) */
+  url: string;
+  /** the store-front photo was changed at (UTC ISO) */
+  photo_replaced_at: string | null;
+  /** ประเภทร้าน (STORE_TYPES code) — null until picked */
+  store_type: string | null;
+  /** จำนวนลังที่ต้องส่ง — null until filled in */
+  cases: number | null;
+  /** timer inside the store (UTC ISO, server clock) */
+  started_at: string | null;
+  ended_at: string | null;
+  equipment: Partial<Record<StoreEquipSlot, StoreEquipPhoto>>;
+}
+/** admin home → ข้อมูลเวลาร้านค้า: one vehicle's work day (GET /api/admin/store-log) */
+export interface StoreLogDay {
+  date: string;
+  plate: string;
+  trip_id: string | null;
+  /** D-Man of that work day */
+  dman: string;
+  work_started_at: string | null;
+  work_ended_at: string | null;
+  /** ส่งมอบเงินที่สาขา (null = not pressed) */
+  money: MoneyHandover | null;
+  stores: StorePhoto[];
+}
+export interface StoreLogReport { from: string; to: string; /** money stamps switched on */ money: boolean; days: StoreLogDay[] }
+export interface StorePhotoDay {
+  date: string;
+  /** today's vehicle check of my team (null = no check yet → cannot add) */
+  check: { id: string; plate: string } | null;
+  /** that vehicle's work today (box บันทึกก่อนออกงาน): stores only after เริ่มการทำงาน and until จบงาน */
+  work: { started_at: string | null; ended_at: string | null } | null;
+  rows: StorePhoto[];
+}

@@ -7,6 +7,7 @@ import { failedDefects } from './api.cloudflare';
 import type {
   DeliveryAddIn, DeliveryBill, DeliveryImportResult, DeliveryImportStop, DeliveryRowIn, DeliveryStop, ListOpts, StoreVisitReportRow, StoreVisitSave, StoreVisitStatus,
   Defect, Employee, Master, PpeForm, PpeInspection, PpeResult, Vehicle, VehicleForm, VehicleInspection, VehResult, TripActivity,
+  StoreEquipPhoto, StoreEquipSlot, StorePhoto, StorePhotoDay, MoneyHandover, StoreLogDay, StoreLogReport,
 } from './types';
 import { licenseStatus, type DriverLicense, type LicenseForm, type LicenseInfo, type LicenseRow } from './license';
 import { AREA_TYPES, CHECK_ITEMS, PHOTO_SLOTS, PPE_ITEMS, ROLES } from './seed';
@@ -328,6 +329,160 @@ export async function uploadPhoto(blob: Blob, _date: string, plate: string, slot
   await idb('readwrite', (s) => s.put(blob, path));
   return path;
 }
+/* ---------- ส่งมอบเงินที่สาขา (test mode: localStorage) ---------- */
+const MH_KEY = 'pretrip-mock-money-v1';
+const mhLoad = (): Record<string, string> => { try { return JSON.parse(localStorage.getItem(MH_KEY) ?? '{}') as Record<string, string>; } catch { return {}; } };
+const mhSave = (m: Record<string, string>) => { try { localStorage.setItem(MH_KEY, JSON.stringify(m)); } catch { /* memory only */ } };
+const mhOut = (iso?: string): MoneyHandover | null => (iso ? { handed_at: iso, time: new Date(Date.parse(iso) + 7 * 3_600_000).toISOString().slice(11, 16), by: 'โหมดทดสอบ' } : null);
+export async function getMoneyHandover(tripId: string) { return mhOut(mhLoad()[tripId]); }
+export async function stampMoneyHandover(tripId: string) {
+  const t = load().trips.find((x) => x.id === tripId);
+  if (!t) throw new Error('ไม่พบบันทึกการทำงานนี้ — กดรีเฟรช');
+  if (t.activity_date !== today()) throw new Error('บันทึกได้เฉพาะงานของวันนี้');
+  const m = mhLoad();
+  if (m[tripId]) throw new Error(`บันทึกส่งมอบเงินไปแล้วเมื่อ ${mhOut(m[tripId])?.time} น.`);
+  m[tripId] = new Date().toISOString();
+  mhSave(m);
+  return mhOut(m[tripId]);
+}
+export async function undoMoneyHandover(tripId: string) { const m = mhLoad(); delete m[tripId]; mhSave(m); }
+
+/* ---------- บันทึกเวลาร้านค้า (test mode: rows in localStorage, pictures in IndexedDB) ---------- */
+const SP_KEY = 'pretrip-mock-store-photos-v1';
+type SpRow = {
+  id: string; date: string; plate: string; taken_at: string; path: string | null;
+  photo_replaced_at?: string | null; started_at?: string | null; ended_at?: string | null;
+  store_type?: string | null; cases?: number | null;
+  equipment?: Partial<Record<StoreEquipSlot, { taken_at: string; path: string }>>;
+};
+const spLoad = (): SpRow[] => { try { return JSON.parse(localStorage.getItem(SP_KEY) ?? '[]') as SpRow[]; } catch { return []; } };
+const spSave = (rows: SpRow[]) => { try { localStorage.setItem(SP_KEY, JSON.stringify(rows)); } catch { /* memory only */ } };
+const spTime = (iso: string) => new Date(Date.parse(iso) + 7 * 3_600_000).toISOString().slice(11, 16);
+/** test mode has no login: "my team" = the first vehicle checked today */
+const spCheck = () => {
+  const r = load().veh.filter((x) => x.inspect_date === today()).sort((a, b) => (a.inspect_time ?? '').localeCompare(b.inspect_time ?? ''))[0];
+  return r ? { id: r.id, plate: r.plate } : null;
+};
+/** that vehicle's work today (test mode): started / ended */
+const spWork = (plate: string) => {
+  const db = load();
+  const v = db.vehicles.find((x) => x.plate === plate);
+  const t = v ? db.trips.find((x) => x.activity_date === today() && x.vehicle_id === v.id) : undefined;
+  return { started_at: t?.work_started_at ?? null, ended_at: t?.work_ended_at ?? null };
+};
+/** same rules as the Worker: after เริ่มการทำงาน, until จบงาน; one running store at a time */
+function spRules(plate: string, rows: SpRow[], exceptId = '', checkRunning = true) {
+  const w = spWork(plate);
+  if (!w.started_at) throw new Error(`ยังไม่ได้เริ่มการทำงานของรถ ${plate} — กด "เริ่มการทำงาน" ที่หน้าบันทึกเวลาการทำงานก่อน`);
+  if (w.ended_at) throw new Error(`รถ ${plate} จบงานแล้ว — เพิ่มหรือแก้ไขร้านค้าไม่ได้`);
+  if (!checkRunning) return;
+  const mine = rows.filter((x) => x.date === today() && x.plate === plate).sort((a, b) => a.taken_at.localeCompare(b.taken_at));
+  const i = mine.findIndex((x) => x.id !== exceptId && x.started_at && !x.ended_at);
+  if (i >= 0) throw new Error(`ยังจับเวลาในร้านที่ ${i + 1} อยู่ — หยุดจับเวลาร้านนั้นก่อน`);
+}
+async function spOut(r: SpRow): Promise<StorePhoto> {
+  const paths = [...(r.path ? [r.path] : []), ...Object.values(r.equipment ?? {}).map((e) => e.path)];
+  const urls = await signedUrls(paths);
+  const equipment: StorePhoto['equipment'] = {};
+  for (const [slot, e] of Object.entries(r.equipment ?? {}) as [StoreEquipSlot, { taken_at: string; path: string }][]) {
+    equipment[slot] = { taken_at: e.taken_at, time: spTime(e.taken_at), by: 'โหมดทดสอบ', url: urls[e.path] ?? '' } satisfies StoreEquipPhoto;
+  }
+  return {
+    id: r.id, taken_at: r.taken_at, time: spTime(r.taken_at), by: 'โหมดทดสอบ', url: r.path ? urls[r.path] ?? '' : '',
+    store_type: r.store_type ?? null, cases: r.cases ?? null, photo_replaced_at: r.photo_replaced_at ?? null, started_at: r.started_at ?? null, ended_at: r.ended_at ?? null, equipment,
+  };
+}
+/** admin home → ข้อมูลเวลาร้านค้า (test mode): work days in the range, with their stores and money stamps */
+export async function adminStoreLog(from: string, to: string): Promise<StoreLogReport> {
+  await tick();
+  if (from > to) throw new Error('วันที่เริ่มต้องไม่เกินวันที่สิ้นสุด');
+  if ((Date.parse(to) - Date.parse(from)) / 86_400_000 > 30) throw new Error('เลือกช่วงวันที่ได้ไม่เกิน 31 วัน');
+  const db = load();
+  const mh = mhLoad();
+  const emp = (id?: string | null) => db.employees.find((e) => e.id === id)?.name ?? id ?? '';
+  const days = new Map<string, StoreLogDay>();
+  for (const t of db.trips.filter((x) => x.activity_date >= from && x.activity_date <= to)) {
+    const plate = db.vehicles.find((v) => v.id === t.vehicle_id)?.plate ?? '';
+    days.set(`${t.activity_date}|${plate}`, {
+      date: t.activity_date, plate, trip_id: t.id, dman: emp(t.dman_id),
+      work_started_at: t.work_started_at ?? null, work_ended_at: t.work_ended_at ?? null, money: mhOut(mh[t.id]), stores: [],
+    });
+  }
+  for (const r of spLoad().filter((x) => x.date >= from && x.date <= to).sort((a, b) => a.taken_at.localeCompare(b.taken_at))) {
+    const k = `${r.date}|${r.plate}`;
+    if (!days.has(k)) days.set(k, { date: r.date, plate: r.plate, trip_id: null, dman: '', work_started_at: null, work_ended_at: null, money: null, stores: [] });
+    days.get(k)!.stores.push(await spOut(r));
+  }
+  return { from, to, money: true, days: [...days.values()].sort((a, b) => b.date.localeCompare(a.date) || a.plate.localeCompare(b.plate, 'th')) };
+}
+/** change one of today's stores (test mode) */
+async function spChange(id: string, fn: (r: SpRow) => Promise<void> | void): Promise<StorePhoto> {
+  const rows = spLoad();
+  const r = rows.find((x) => x.id === id);
+  if (!r) throw new Error('ไม่พบร้านนี้ (อาจถูกลบไปแล้ว) — กดรีเฟรช');
+  if (r.date !== today()) throw new Error('แก้ไขได้เฉพาะร้านของวันนี้');
+  spRules(r.plate, rows, r.id, false);
+  await fn(r);
+  spSave(rows);
+  return spOut(r);
+}
+export const replaceStorePhoto = (id: string, blob: Blob) => spChange(id, async (r) => {
+  if (r.path) await removePhotos([r.path]);
+  const path = `stores/${today()}/${uuid()}.jpg`;
+  await idb('readwrite', (s) => s.put(blob, path));
+  r.path = path;
+  r.photo_replaced_at = new Date().toISOString();
+});
+export const storeTimer = (id: string, action: 'start' | 'end' | 'resume') => spChange(id, (r) => {
+  const now = new Date().toISOString();
+  if (action !== 'end') spRules(r.plate, spLoad(), r.id);
+  if (action === 'start') { if (r.started_at) throw new Error('ร้านนี้เริ่มจับเวลาไปแล้ว'); r.started_at = now; }
+  else if (action === 'end') { if (!r.started_at) throw new Error('ยังไม่ได้เริ่มจับเวลาในร้านนี้'); if (r.ended_at) throw new Error('ร้านนี้หยุดจับเวลาไปแล้ว'); r.ended_at = now; }
+  else { if (!r.ended_at) throw new Error('ร้านนี้ยังจับเวลาอยู่'); r.ended_at = null; }
+});
+export const deleteEquipmentPhoto = (id: string, slot: StoreEquipSlot) => spChange(id, async (r) => {
+  const old = r.equipment?.[slot];
+  if (!old) throw new Error('รูปนี้ถูกลบไปแล้ว — กดรีเฟรช');
+  await removePhotos([old.path]);
+  const rest = { ...(r.equipment ?? {}) };
+  delete rest[slot];
+  r.equipment = rest;
+});
+/** ประเภทร้าน + จำนวนลังที่ต้องส่ง (test mode) */
+export const saveStoreInfo = (id: string, info: { store_type: string | null; cases: number | null }) => spChange(id, (r) => {
+  if (info.cases !== null && (!Number.isInteger(info.cases) || info.cases < 0 || info.cases > 100000)) throw new Error('จำนวนลังต้องเป็นเลขจำนวนเต็ม 0–100,000');
+  r.store_type = info.store_type || null;
+  r.cases = info.cases;
+});
+/** "ลบ" the store-front photo only (test mode) */
+export const deleteStoreFrontPhoto = (id: string) => spChange(id, async (r) => {
+  if (!r.path) throw new Error('รูปหน้าร้านถูกลบไปแล้ว — กดรีเฟรช');
+  await removePhotos([r.path]);
+  r.path = null;
+});
+export const putEquipmentPhoto = (id: string, slot: StoreEquipSlot, blob: Blob) => spChange(id, async (r) => {
+  const old = r.equipment?.[slot];
+  if (old) await removePhotos([old.path]);
+  const path = `stores/${today()}/${uuid()}.jpg`;
+  await idb('readwrite', (s) => s.put(blob, path));
+  r.equipment = { ...(r.equipment ?? {}), [slot]: { taken_at: new Date().toISOString(), path } };
+});
+export async function listStorePhotos(): Promise<StorePhotoDay> {
+  const check = spCheck();
+  const rows = check ? spLoad().filter((r) => r.date === today() && r.plate === check.plate).sort((a, b) => a.taken_at.localeCompare(b.taken_at)) : [];
+  return { date: today(), check, work: check ? spWork(check.plate) : null, rows: await Promise.all(rows.map(spOut)) };
+}
+export async function addStorePhoto(blob: Blob): Promise<StorePhoto> {
+  const check = spCheck();
+  if (!check) throw new Error('ยังไม่มีการตรวจรถของทีมคุณวันนี้ — ตรวจรถก่อน แล้วจึงเพิ่มร้านค้าได้');
+  spRules(check.plate, spLoad());
+  const path = `stores/${today()}/${uuid()}.jpg`;
+  const row: SpRow = { id: uuid(), date: today(), plate: check.plate, taken_at: new Date().toISOString(), path };
+  await idb('readwrite', (s) => s.put(blob, path));
+  spSave([...spLoad(), row]);
+  return spOut(row);
+}
+
 export async function removePhotos(paths: string[]) {
   for (const p of paths) {
     await idb('readwrite', (s) => s.delete(p)).catch(() => {});
@@ -439,6 +594,11 @@ export async function endWork(id: string) {
   const dd = dpLoad();
   const open = (dd.visits ?? []).find((v) => v.trip_id === id && v.status === 'open');
   if (open) throw new Error(`ยังส่ง ${dd.plan.find((p) => p.id === open.plan_id)?.snap?.name ?? 'ร้านค้า'} ไม่เสร็จ — จบร้านนั้นและบันทึกก่อน จึงจะจบงานได้`);
+  // บันทึกเวลาร้านค้า: a store whose timer still runs blocks "จบงาน" (same as the Worker)
+  const plate = load().vehicles.find((v) => v.id === t.vehicle_id)?.plate;
+  const mine = spLoad().filter((x) => x.date === t.activity_date && x.plate === plate).sort((a, b) => a.taken_at.localeCompare(b.taken_at));
+  const run = mine.findIndex((x) => x.started_at && !x.ended_at);
+  if (run >= 0) throw new Error(`ยังจับเวลาในร้านที่ ${run + 1} อยู่ — หยุดจับเวลาร้านนั้นก่อน จึงจะจบงานได้`);
   t.work_ended_at = new Date().toISOString();
   persist();
   return { id, work_ended_at: t.work_ended_at };

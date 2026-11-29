@@ -20,6 +20,8 @@ export const {
   getMyLicense, saveMyLicense, listLicenses, licensePhotoUrl,
   listDeliveryPlan, importDeliveryPlan, addDeliveryStop, removeDeliveryStop, clearDeliveryPlan,
   startStoreVisit, endStoreVisit, resumeStoreVisit, saveStoreVisit, failStoreVisit, deleteStoreVisit, devResetStoreVisits, listStoreVisitReport,
+  listStorePhotos, addStorePhoto, replaceStorePhoto, storeTimer, putEquipmentPhoto, deleteEquipmentPhoto, deleteStoreFrontPhoto, saveStoreInfo,
+  getMoneyHandover, stampMoneyHandover, undoMoneyHandover, adminStoreLog,
 } = api;
 
 export const resetDemo = mock.resetDemo;

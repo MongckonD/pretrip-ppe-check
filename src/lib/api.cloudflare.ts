@@ -6,6 +6,7 @@
 import type { LicenseForm, LicenseInfo, LicenseRow } from './license';
 import type {
   DeliveryAddIn, DeliveryImportResult, DeliveryRowIn, DeliveryStop, StoreVisitReportRow, StoreVisitSave, Employee, ListOpts, Master, PpeForm, PpeInspection, TripActivity, Vehicle, VehicleForm, VehicleInspection,
+  StoreEquipPhoto, StoreEquipSlot, StorePhoto, StorePhotoDay, MoneyHandover, StoreLogDay, StoreLogReport,
 } from './types';
 
 /** admin = ทุกอย่าง · user = พนักงาน */
@@ -217,6 +218,48 @@ export async function removePhotos(paths: string[]) {
 /** Photos are served by the Worker after it checks the login, so the "signed" URL is just our path. */
 export async function signedUrls(paths: string[]) {
   return Object.fromEntries(paths.map((p) => [p, `/api/photos/${p.split('/').map(encodeURIComponent).join('/')}`]));
+}
+
+/* ---------- ส่งมอบเงินที่สาขา (time stamp on a work day) ---------- */
+const moneyPath = (tripId: string) => `/api/trip-activities/${encodeURIComponent(tripId)}/money`;
+export const getMoneyHandover = async (tripId: string) => (await call<{ money: MoneyHandover | null }>('GET', moneyPath(tripId))).money;
+export const stampMoneyHandover = async (tripId: string) => (await call<{ money: MoneyHandover | null }>('POST', moneyPath(tripId))).money;
+export const undoMoneyHandover = async (tripId: string) => { await call('DELETE', moneyPath(tripId)); };
+
+/* ---------- บันทึกเวลาร้านค้า (store-front photos of the team) ---------- */
+/** the server's store row (no picture addresses yet) */
+type StoreRowIn = Omit<StorePhoto, 'url' | 'equipment'> & { has_photo: boolean; equipment: Partial<Record<StoreEquipSlot, Omit<StoreEquipPhoto, 'url'>>> };
+const spBase = (id: string) => `/api/store-photos/${encodeURIComponent(id)}`;
+/** picture addresses carry the time of the file, so a changed photo is fetched again */
+function withUrls(r: StoreRowIn): StorePhoto {
+  const equipment: StorePhoto['equipment'] = {};
+  for (const [slot, e] of Object.entries(r.equipment ?? {}) as [StoreEquipSlot, Omit<StoreEquipPhoto, 'url'>][]) {
+    equipment[slot] = { ...e, url: `${spBase(r.id)}/equipment/${slot}?v=${encodeURIComponent(e.taken_at)}` };
+  }
+  const { has_photo, ...rest } = r;
+  return { ...rest, url: has_photo ? `${spBase(r.id)}/image?v=${encodeURIComponent(r.photo_replaced_at ?? r.taken_at)}` : '', equipment };
+}
+export async function listStorePhotos(): Promise<StorePhotoDay> {
+  const r = await call<Omit<StorePhotoDay, 'rows'> & { rows: StoreRowIn[] }>('GET', '/api/store-photos');
+  return { ...r, rows: r.rows.map(withUrls) };
+}
+export const addStorePhoto = async (blob: Blob) => withUrls(await call<StoreRowIn>('POST', '/api/store-photos', undefined, blob));
+export const replaceStorePhoto = async (id: string, blob: Blob) => withUrls(await call<StoreRowIn>('PUT', `${spBase(id)}/image`, undefined, blob));
+export const storeTimer = async (id: string, action: 'start' | 'end' | 'resume') => withUrls(await call<StoreRowIn>('POST', `${spBase(id)}/${action}`));
+export const putEquipmentPhoto = async (id: string, slot: StoreEquipSlot, blob: Blob) =>
+  withUrls(await call<StoreRowIn>('PUT', `${spBase(id)}/equipment/${slot}`, undefined, blob));
+export const deleteEquipmentPhoto = async (id: string, slot: StoreEquipSlot) => withUrls(await call<StoreRowIn>('DELETE', `${spBase(id)}/equipment/${slot}`));
+/** ประเภทร้าน + จำนวนลังที่ต้องส่ง */
+export const saveStoreInfo = async (id: string, info: { store_type: string | null; cases: number | null }) =>
+  withUrls(await call<StoreRowIn>('PATCH', spBase(id), info));
+/** "ลบ" the store-front photo only: the store stays and a new front photo can be taken */
+export const deleteStoreFrontPhoto = async (id: string) => withUrls(await call<StoreRowIn>('DELETE', `${spBase(id)}/image`));
+
+/** admin home → ข้อมูลเวลาร้านค้า: work days of every vehicle in a date range (≤ 31 days) */
+export async function adminStoreLog(from: string, to: string): Promise<StoreLogReport> {
+  const r = await call<Omit<StoreLogReport, 'days'> & { days: (Omit<StoreLogDay, 'stores'> & { stores: StoreRowIn[] })[] }>(
+    'GET', `/api/admin/store-log?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`);
+  return { ...r, days: r.days.map((d) => ({ ...d, stores: d.stores.map(withUrls) })) };
 }
 
 /* ---------- PPE ---------- */

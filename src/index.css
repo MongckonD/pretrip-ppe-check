@@ -1376,3 +1376,71 @@ tr.sel td:first-child { box-shadow: inset 3px 0 0 var(--brand); }
 .btn.refresh-btn { background: #fff; border: 1px solid var(--line); color: var(--ink); font-weight: 700; display: inline-flex; align-items: center; gap: 6px; }
 .btn.refresh-btn:hover:not(:disabled) { background: var(--soft); }
 .btn.refresh-btn .ii svg { width: 18px; height: 18px; }
+
+/* บันทึกเวลาร้านค้า (StoreTimeLogPage): add-store camera button, the team's stores, one store's detail */
+.sl { display: grid; gap: 14px; }
+.sl .sl-add, .sl .sl-big { width: 100%; min-height: 56px; font-size: 1.1rem; justify-content: center; }
+.sl .sl-big.dark { background: var(--ink); color: var(--surface); }
+.sl .sl-hint { margin: -6px 0 0; }
+.sl-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.sl-item { all: unset; box-sizing: border-box; width: 100%; cursor: pointer; display: grid; grid-template-columns: 112px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 10px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.sl-item:hover { border-color: var(--brand); }
+.sl-item:focus-visible { outline: 3px solid var(--brand); outline-offset: 2px; }
+.sl-thumb { width: 112px; height: 84px; border-radius: 8px; overflow: hidden; background: var(--soft); display: grid; place-items: center; }
+.sl-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.sl-info { display: grid; gap: 4px; min-width: 0; }
+.sl-go { font-size: 1.6rem; color: var(--muted); padding: 0 4px; }
+.sl-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.sl-chip { font-size: .8rem; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: var(--soft); color: var(--muted); }
+.sl-chip.live { background: var(--fail-bg); color: var(--fail); }
+.sl-chip.done { background: var(--pass-bg); color: var(--pass); }
+.sl-front { display: grid; gap: 8px; }
+.sl-front-img { all: unset; cursor: zoom-in; border-radius: 12px; overflow: hidden; background: var(--soft); max-height: 320px; display: grid; place-items: center; }
+.sl-front-img img { width: 100%; max-height: 320px; object-fit: cover; display: block; }
+.sl-front-img:focus-visible, .sl-equip-img:focus-visible { outline: 3px solid var(--brand); outline-offset: 2px; }
+.sl-timer { display: grid; gap: 8px; justify-items: center; text-align: center; padding: 16px; border-radius: 12px; background: var(--soft); }
+.sl-clock { font-size: 3rem; line-height: 1.1; }
+.sl-timer .btn { width: 100%; justify-content: center; }
+.sl-equip { display: grid; gap: 12px; }
+.sl-equip-row { display: grid; gap: 6px; }
+.sl-equip-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.sl-equip-cell { display: grid; gap: 4px; align-content: start; }
+.sl-equip-cell .btn { justify-content: center; }
+.sl-equip-img { all: unset; cursor: zoom-in; aspect-ratio: 4 / 3; border-radius: 8px; overflow: hidden; background: var(--soft); border: 1px dashed var(--line); display: grid; place-items: center; }
+.sl-equip-img:disabled, .sl-front-img:disabled { cursor: default; }
+.sl-equip-img img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.sl-li { display: grid; gap: 6px; }
+.sl-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.sl-actions .btn { flex: 1 1 0; justify-content: center; }
+.sl .sl-del { color: var(--fail); }
+.sl .sl-del.confirm-armed { background: var(--fail); color: var(--on-brand); border-color: var(--fail); }
+.sl-wait { margin: 0; padding: 8px 12px; border-radius: 8px; background: var(--fail-bg); color: var(--fail); font-weight: 600; font-size: .9rem; }
+.sl-info-form { display: grid; gap: 10px; padding: 14px; border: 1px solid var(--line); border-radius: 12px; }
+.sl-info-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.sl-info-fields label { display: grid; gap: 4px; font-size: .9rem; color: var(--muted); }
+.sl-info-form .btn { justify-content: center; }
+@media (max-width: 520px) { .sl-info-fields { grid-template-columns: minmax(0, 1fr); } }
+
+/* ส่งมอบเงินที่สาขา (MoneyHandover): time stamp under the work clock */
+.money { display: grid; gap: 10px; }
+.money .money-btn { width: 100%; background: #1d4ed8; color: #fff; }
+.money .money-btn:disabled { background: var(--soft); color: var(--muted); }
+.money-done { display: grid; gap: 2px; justify-items: center; text-align: center; padding: 14px; border-radius: 12px; background: var(--pass-bg); color: var(--pass); }
+.money-done b { font-size: 2rem; }
+.money .btn.ghost { justify-content: center; }
+
+/* admin home → ข้อมูลเวลาร้านค้า (StoreLog) */
+.slg-tbl tr.slg-open td { background: #F3F8F5; }
+.slg-tbl tr.slg-detail > td { white-space: normal; background: #FAFAFA; padding: 12px; }
+.slg-stores { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 12px; }
+.slg-store { display: grid; grid-template-columns: 110px 1fr; gap: 10px 12px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: #fff; }
+.slg-front { width: 110px; height: 110px; padding: 0; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--soft); display: grid; place-items: center; cursor: zoom-in; }
+.slg-front:disabled { cursor: default; }
+.slg-front img, .slg-equip img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.slg-info { display: grid; gap: 3px; align-content: start; font-size: 13px; }
+.slg-info > b { font-size: 15px; }
+.slg-equip { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.slg-equip button { position: relative; aspect-ratio: 1; padding: 0; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--soft); display: grid; place-items: center; cursor: zoom-in; }
+.slg-equip button:disabled { cursor: default; }
+.slg-equip small { position: absolute; left: 0; right: 0; bottom: 0; padding: 2px 4px; font-size: 11px; background: rgba(0, 0, 0, .55); color: #fff; text-align: center; }
+.slg-travel b { color: #1d4ed8; }
