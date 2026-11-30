@@ -111,7 +111,7 @@ export async function saveMyLicense({ env, actor, req, exec }: Ctx) {
   const taken = await env.DB.prepare(
     `SELECT 1 FROM driver_licenses WHERE license_no = ?1 AND replaced_at IS NULL AND user_id <> ?2`,
   ).bind(licenseNo, actor.id).first();
-  if (taken) throw conflict('เลขที่ใบขับขี่นี้ถูกใช้กับบัญชีอื่นแล้ว — ติดต่อผู้ดูแลระบบ');
+  if (taken) throw conflict('เลขที่ใบขับขี่นี้ถูกใช้กับบัญชีอื่นแล้ว');
 
   const photo = form.get('photo');
   if (!photo || typeof photo === 'string') throw bad('กรุณาถ่ายรูปใบขับขี่');

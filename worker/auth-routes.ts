@@ -247,13 +247,13 @@ export async function listUsers({ env, actor }: Ctx) {
  * and must not already be linked to another account (one employee = one account).
  */
 async function assertEmployee(env: Env, id: string | null, userIdSelf: string): Promise<{ name: string; code: string }> {
-  if (!id) throw bad('ต้องผูกบัญชีกับพนักงานที่มีรหัสพนักงาน — รหัสพนักงานใช้เข้าสู่ระบบ');
+  if (!id) throw bad('ต้องผูกบัญชีกับพนักงานที่มีรหัสพนักงาน');
   const e = await env.DB.prepare(`SELECT name, emp_code FROM employees WHERE id = ?1`).bind(id).first<{ name: string; emp_code: string | null }>();
   if (!e) throw bad('ไม่พบพนักงานที่เลือก');
   if (!e.emp_code) throw bad(`${e.name || 'พนักงานคนนี้'} ยังไม่มีรหัสพนักงาน — ใส่รหัสในตารางพนักงานก่อน (ใช้เข้าสู่ระบบ)`);
   const other = await env.DB.prepare(`SELECT id FROM users WHERE employee_id = ?1 AND id <> ?2`)
     .bind(id, userIdSelf).first<{ id: string }>();
-  if (other) throw conflict(`${await empLabel(env, id)} มีบัญชีอยู่แล้ว — พนักงาน 1 คนมีได้บัญชีเดียว`);
+  if (other) throw conflict(`${await empLabel(env, id)} มีบัญชีอยู่แล้ว`);
   return { name: e.name, code: e.emp_code };
 }
 
@@ -269,7 +269,7 @@ export async function createUser({ env, actor, req }: Ctx) {
   const display = str(b.display_name, 'ชื่อที่แสดง', 100) || e.name;
   const pw = reqFirstPassword(b.password);
   const exists = await env.DB.prepare(`SELECT id FROM users WHERE id = ?1`).bind(id).first();
-  if (exists) throw conflict(`มีบัญชีภายในชื่อ ${id} อยู่แล้ว — ติดต่อผู้พัฒนาระบบ`);
+  if (exists) throw conflict(`มีบัญชีภายในชื่อ ${id} อยู่แล้ว`);
   await env.DB.batch([
     env.DB.prepare(
       `INSERT INTO users (id, display_name, role, employee_id, password_hash, must_change_password) VALUES (?1, ?2, ?3, ?4, ?5, ?6)`,
@@ -332,12 +332,12 @@ export async function deleteUser({ env, actor, params, exec }: Ctx) {
   const id = reqUserId(decodeURIComponent(params[0]));
   if (id === actor.id) throw bad('ลบบัญชีของตัวเองไม่ได้');
   const cur = await env.DB.prepare(`SELECT role, active FROM users WHERE id = ?1`).bind(id).first<{ role: Role; active: number }>();
-  if (!cur) throw notFound('ไม่พบผู้ใช้นี้ (อาจถูกลบไปแล้ว)');
+  if (!cur) throw notFound('ไม่พบผู้ใช้นี้');
   if (cur.role === 'admin' && cur.active === 1) await assertAdminRemains(env, id);
   const approved = await env.DB.prepare(
     `SELECT (SELECT count(*) FROM vehicle_inspections WHERE approved_by = ?1) + (SELECT count(*) FROM ppe_inspections WHERE approved_by = ?1) AS n`,
   ).bind(id).first<{ n: number }>();
-  if (approved?.n) throw conflict(`บัญชี ${id} เคยอนุมัติรายการไว้ ${approved.n} รายการ จึงลบไม่ได้ — ใช้ "ปิดบัญชี" แทน`);
+  if (approved?.n) throw conflict(`บัญชี ${id} เคยอนุมัติรายการไว้ ${approved.n} รายการ จึงลบไม่ได้ · ใช้ "ปิดบัญชี" แทน`);
 
   const { results: photos } = await env.DB.prepare(
     `SELECT photo_r2_key AS k FROM driver_licenses WHERE user_id = ?1 AND photo_r2_key IS NOT NULL`,

@@ -192,7 +192,7 @@ export async function importVehicles({ env, actor, req }: Ctx) {
   if (!Array.isArray(b.rows)) throw bad('ไม่พบข้อมูลในไฟล์');
   const input = b.rows as VehIn[];
   if (!input.length) throw bad('ไฟล์ไม่มีแถวข้อมูล');
-  if (input.length > MAX_ROWS) throw bad(`ไฟล์หนึ่งนำเข้าได้ไม่เกิน ${MAX_ROWS} แถว — แบ่งไฟล์ก่อน`);
+  if (input.length > MAX_ROWS) throw bad(`ไฟล์หนึ่งนำเข้าได้ไม่เกิน ${MAX_ROWS} แถว`);
 
   // current vehicles: one small read
   const { results } = await env.DB.prepare(`SELECT id, plate, type, active FROM vehicles`)

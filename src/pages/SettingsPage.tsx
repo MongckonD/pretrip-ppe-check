@@ -175,7 +175,6 @@ export function SettingsPage() {
             </div>
           </>)}
         </div>
-        <p className="note cfg-foot">พนักงานที่ไม่ใช้แล้วให้ปิดสถานะเป็น "ปิดอยู่" — ประวัติยังอยู่ครบ และเปิดกลับได้ทุกเมื่อ</p>
       </section>
 
       <section className="panel cfg-box">
@@ -192,10 +191,9 @@ export function SettingsPage() {
                 onChange={(ev) => editVeh(i, { type: ev.target.value })} onBlur={() => saveVeh(i)} />
               <div className="row cfg-state"><ActiveSwitch on={v.active} label={`สถานะ รถ ${v.plate}`} onToggle={() => toggleVeh(v)} /></div>
             </div>
-          ); }) : <div className="empty">ยังไม่มีทะเบียนรถ เพิ่มแล้วจะเลือกได้ในแท็บตรวจรถและ PPE</div>}
+          ); }) : <div className="empty">ยังไม่มีทะเบียนรถ</div>}
         </div>
         <CfgPager page={vp} total={vehs.length} onPage={setVehPage} />
-        <p className="note cfg-foot">รถที่ไม่ใช้แล้วให้ปิดสถานะ — ประวัติยังอยู่ครบ รถที่ปิดอยู่จะไม่ขึ้นให้เลือกตอนตรวจรถ</p>
         <div className="cfg-add">
           <b className="cfg-add-title">เพิ่มรถคันใหม่</b>
           <div className="cfg-row v">

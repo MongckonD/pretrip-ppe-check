@@ -2,7 +2,21 @@
  * บันทึกเวลาร้านค้า: shared time math for the admin home (src/admin/StoreLog.tsx) and the Data page (DATA เวลาร้านค้า).
  */
 import { hhmm } from './storeVisit';
-import type { StoreLogDay, StorePhoto } from './types';
+import type { StoreCancel, StoreCancelReason, StoreLogDay, StorePhoto } from './types';
+
+/** ยกเลิกร้าน: reasons the staff pick from (same codes as migration 0034) */
+export const CANCEL_REASONS: { code: StoreCancelReason; name: string }[] = [
+  { code: 'no_receiver', name: 'ไม่มีคนรับของ' },
+  { code: 'closed', name: 'ร้านปิด' },
+  { code: 'refused', name: 'ร้านไม่รับสินค้า / ยกเลิกออเดอร์' },
+  { code: 'mistake', name: 'เพิ่มร้านผิด / ซ้ำ' },
+  { code: 'other', name: 'อื่นๆ' },
+];
+/** "ร้านปิด" or "อื่นๆ: <note>" */
+export const cancelText = (c: StoreCancel) => {
+  const name = CANCEL_REASONS.find((x) => x.code === c.reason)?.name ?? c.reason;
+  return c.note ? (c.reason === 'other' ? c.note : `${name} · ${c.note}`) : name;
+};
 
 /** "HH:MM" Thai time, '' when there is no time */
 export const tm = (iso: string | null | undefined) => (iso ? hhmm(iso) : '');
@@ -11,11 +25,22 @@ export const storeMin = (s: StorePhoto) => (s.started_at && s.ended_at ? (Date.p
 /**
  * travel time to store i (minutes): store 1 = "เริ่มการทำงาน" → its timer start;
  * store 2, 3 … = the timer stop of the store before → this store's timer start. null when a time is missing.
+ * The store before was cancelled (ยกเลิก) and never timed → count from its arrival (store-front photo).
  */
-export const travelFrom = (d: StoreLogDay, i: number) => (i === 0 ? d.work_started_at : d.stores[i - 1].ended_at);
+export const travelFrom = (d: StoreLogDay, i: number) => {
+  if (i === 0) return d.work_started_at;
+  const p = d.stores[i - 1];
+  return p.ended_at ?? (p.cancel ? p.taken_at : null);
+};
 export const travelMin = (d: StoreLogDay, i: number) => {
   const from = travelFrom(d, i);
   const to = d.stores[i]?.started_at;
   return from && to ? (Date.parse(to) - Date.parse(from)) / 60_000 : null;
 };
-export const travelNote = (d: StoreLogDay, i: number) => (i === 0 ? 'จากเริ่มงาน' : `จากหยุดเวลาร้านที่ ${i}`) + (travelFrom(d, i) ? ` ${tm(travelFrom(d, i))}` : '');
+export const travelNote = (d: StoreLogDay, i: number) => {
+  const p = d.stores[i - 1];
+  const from = i === 0 ? 'จากเริ่มงาน' : p.cancel && !p.ended_at ? `จากถึงร้านที่ ${i} (ยกเลิก)` : `จากหยุดเวลาร้านที่ ${i}`;
+  return from + (travelFrom(d, i) ? ` ${tm(travelFrom(d, i))}` : '');
+};
+/** stores that count in averages / cases / photo totals (not cancelled) */
+export const activeStores = (stores: StorePhoto[]) => stores.filter((s) => !s.cancel);

@@ -88,6 +88,9 @@ const ROUTES: Route[] = [
   { m: 'GET', re: /^\/api\/store-photos\/([^/]+)\/equipment\/([a-z_]+)$/, h: sp.getEquipmentPhoto },
   { m: 'DELETE', re: /^\/api\/store-photos\/([^/]+)\/equipment\/([a-z_]+)$/, h: sp.deleteEquipmentPhoto },
   { m: 'DELETE', re: /^\/api\/store-photos\/([^/]+)\/image$/, h: sp.deleteStoreFrontPhoto },
+  // ยกเลิกร้าน (with a reason) / "กดผิด" (migration 0034)
+  { m: 'POST', re: /^\/api\/store-photos\/([^/]+)\/cancel$/, h: sp.cancelStore },
+  { m: 'POST', re: /^\/api\/store-photos\/([^/]+)\/uncancel$/, h: sp.uncancelStore },
   // admin home → ข้อมูลเวลาร้านค้า (date range, at most 31 days)
   { m: 'GET', re: /^\/api\/admin\/store-log$/, h: sp.adminStoreLog },
 

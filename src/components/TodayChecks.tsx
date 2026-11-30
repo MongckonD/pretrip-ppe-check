@@ -71,11 +71,11 @@ export function CheckPicker({ checks, selId, onPick }: {
   );
 }
 
-export function NoCheckYet({ title, then, goVehicle, onRefresh }: { title: string; then: string; goVehicle?: () => void; onRefresh?: () => unknown }) {
+export function NoCheckYet({ title, goVehicle, onRefresh }: { title: string; then?: string; goVehicle?: () => void; onRefresh?: () => unknown }) {
   return (
     <section className="panel ppe-wait">
       <h2>{title}</h2>
-      <p>วันนี้คุณยังไม่มีรถที่ตรวจแล้ว (รถที่คุณตรวจเอง หรือที่คุณอยู่ในทีม) — ตรวจรถและเลือกทีมงานที่แท็บ <b>ตรวจรถ</b> ก่อน แล้ว{then}</p>
+      <p>วันนี้ยังไม่มีรถที่ตรวจแล้ว · ตรวจรถก่อน</p>
       <div className="row">
         {goVehicle && <button className="btn" onClick={goVehicle}>ไปตรวจรถ</button>}
         {/* a teammate may have just checked the vehicle on another phone */}

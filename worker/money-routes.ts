@@ -32,13 +32,13 @@ async function tripCtx(env: Env, actor: Actor, idIn: string, change: boolean): P
        LEFT JOIN vehicle_inspections vi ON vi.id = t.vehicle_inspection_id
       WHERE t.id = ?1`,
   ).bind(id).first<TripCtx>();
-  if (!t) throw notFound('ไม่พบบันทึกการทำงานนี้ (อาจถูกลบไปแล้ว) — กดรีเฟรช');
+  if (!t) throw notFound('ไม่พบบันทึกการทำงานนี้');
   // whoever started the clock, or the vehicle's team (admins may read)
   if (t.trip_by !== actor.id) assertMyCheck(actor, t, t.plate);
   if (change) {
     requireStaff(actor);
     if (t.activity_date !== todayTH()) throw bad('บันทึกได้เฉพาะงานของวันนี้');
-    if (!t.work_started_at) throw bad('ยังไม่ได้เริ่มการทำงาน — กด "เริ่มการทำงาน" ก่อน');
+    if (!t.work_started_at) throw bad('ยังไม่ได้เริ่มการทำงาน');
   }
   return t;
 }
@@ -82,7 +82,7 @@ export async function undoMoneyHandover({ env, actor, params }: Ctx) {
   requireFeature(env);
   const t = await tripCtx(env, actor, params[0], true);
   const cur = await readStamp(env, t.id);
-  if (!cur) throw notFound('ยังไม่ได้บันทึกส่งมอบเงิน — กดรีเฟรช');
+  if (!cur) throw notFound('ยังไม่ได้บันทึกส่งมอบเงิน');
   await env.DB.batch([
     env.DB.prepare(`DELETE FROM trip_money_handovers WHERE trip_activity_id = ?1`).bind(t.id),
     audit(env, actor, 'delete', 'trip_money_handovers', t.id, { handed_at: cur.handed_at }),

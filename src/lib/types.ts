@@ -203,7 +203,11 @@ export interface StorePhoto {
   started_at: string | null;
   ended_at: string | null;
   equipment: Partial<Record<StoreEquipSlot, StoreEquipPhoto>>;
+  /** ยกเลิกร้าน (migration 0034): null = not cancelled */
+  cancel: StoreCancel | null;
 }
+export type StoreCancelReason = 'no_receiver' | 'closed' | 'refused' | 'mistake' | 'other';
+export interface StoreCancel { at: string; time: string; reason: StoreCancelReason; note: string; by: string }
 /** admin home → ข้อมูลเวลาร้านค้า: one vehicle's work day (GET /api/admin/store-log) */
 export interface StoreLogDay {
   date: string;

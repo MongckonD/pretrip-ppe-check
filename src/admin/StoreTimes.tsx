@@ -183,7 +183,7 @@ function ReportTable({ rows, from, to }: { rows: StoreVisitReportRow[]; from: st
   return (
     <section className="panel">
       <div className="row spread head-row">
-        <span className="note">ช่วง {mdy(from)} – {mdy(to)} · พบ {rows.length} ร้าน · เวลาจากเซิร์ฟเวอร์</span>
+        <span className="note">ช่วง {mdy(from)} – {mdy(to)} · พบ {rows.length} ร้าน</span>
         {rows.length > 0 && <button className="btn ghost sm" onClick={csv}>ดาวน์โหลด CSV</button>}
       </div>
       {!rows.length ? <div className="empty">ไม่พบข้อมูลในช่วงหรือเงื่อนไขที่เลือก</div> : (

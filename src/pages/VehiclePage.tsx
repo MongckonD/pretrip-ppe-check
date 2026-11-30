@@ -250,7 +250,7 @@ function VehicleForm({ onSaved: setSummary, initial, onCancelEdit }: {
     const missing = items.filter((it) => f.results[it.item_no] === undefined).map((it) => it.item_no);
     if (missing.length) {
       document.getElementById(`check-${missing[0]}`)?.scrollIntoView({ block: 'center', behavior: 'smooth' });
-      return toast(`ตรวจให้ครบทุกข้อก่อนส่ง — ยังไม่ได้ตรวจ ${missing.length} ข้อ (ข้อ ${missing.slice(0, 8).join(', ')}${missing.length > 8 ? ' …' : ''})`);
+      return toast(`ยังไม่ได้ตรวจ ${missing.length} ข้อ (ข้อ ${missing.slice(0, 8).join(', ')}${missing.length > 8 ? ' …' : ''})`);
     }
     const noNote = Object.entries(f.results).filter(([k, v]) => v === 2 && !f.defects[Number(k)]?.note.trim()).map(([k]) => k);
     if (noNote.length) {
@@ -261,7 +261,7 @@ function VehicleForm({ onSaved: setSummary, initial, onCancelEdit }: {
     const dup = records.find((r) => r.plate === f.plate.trim() && r.id !== f.id);
     if (dup && replaceOk !== dup.id) {
       setReplaceOk(dup.id);
-      return toast(`ทะเบียน ${dup.plate} มีบันทึกการตรวจของวันนี้แล้ว — กดบันทึกอีกครั้งเพื่อแทนที่ของเดิม`);
+      return toast(`ทะเบียน ${dup.plate} มีบันทึกของวันนี้แล้ว · กดบันทึกอีกครั้งเพื่อแทนที่`);
     }
     setSaving(true);
     try {

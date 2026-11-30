@@ -53,7 +53,7 @@ export function UsersPanel() {
     setBusy(true);
     try {
       await createUser(form);
-      toast(`เพิ่มบัญชีแล้ว — แจ้งรหัสพนักงาน ${codeOf(form.employee_id)} และรหัสผ่าน${form.password ? '' : ' 123456'} ให้เจ้าตัว`);
+      toast(`เพิ่มบัญชีแล้ว · แจ้งรหัสพนักงาน ${codeOf(form.employee_id)} และรหัสผ่าน${form.password ? '' : ' 123456'} ให้เจ้าตัว`);
       setForm({ display_name: '', role: 'user', employee_id: '', password: '' });
       setPage(0); // the new account is the newest: first page
       await reload();
@@ -88,7 +88,7 @@ export function UsersPanel() {
   const typedOk = (u: AppUser) => deleteTyped.replace(/\s+/g, '').toUpperCase() === deleteKey(u).toUpperCase();
   async function remove(u: AppUser, e?: FormEvent) {
     e?.preventDefault();
-    if (!typedOk(u)) return toast('พิมพ์ไม่ตรง — ยังไม่ได้ลบ');
+    if (!typedOk(u)) return toast("พิมพ์ไม่ตรง ยังไม่ได้ลบ");
     setDeleteFor(null);
     setDeleteTyped('');
     await run(() => deleteUser(u.id), `ลบบัญชีของ ${nameOfAcc(u)} แล้ว`);
@@ -175,7 +175,7 @@ export function UsersPanel() {
         {/* sign-in is by the linked employee's code only: without one this account cannot sign in */}
         {!codeOf(u.employee_id) && (
           <div className="user-warn" role="status">
-            <span className="warn-ico" aria-hidden><AlertIcon /></span>เข้าสู่ระบบไม่ได้ — {u.employee_id
+            <span className="warn-ico" aria-hidden><AlertIcon /></span>เข้าสู่ระบบไม่ได้ · {u.employee_id
               ? <>ใส่ <b>รหัสพนักงาน</b> ให้ {employees.find((e) => e.id === u.employee_id)?.name || 'พนักงานคนนี้'} ในตารางพนักงานด้านบน</>
               : <>ผูกบัญชีกับพนักงานที่มีรหัสพนักงาน</>}
           </div>
@@ -197,7 +197,7 @@ export function UsersPanel() {
           <label>ผูกกับพนักงาน
             <select aria-label={`พนักงานที่ผูกกับบัญชีของ ${nameOfAcc(u)}`} value={u.employee_id ?? ''}
               onChange={(e) => run(() => updateUser(u.id, { employee_id: e.target.value }),
-                `ผูกบัญชีกับพนักงาน ${e.target.value} แล้ว — เข้าสู่ระบบด้วยรหัส ${codeOf(e.target.value)}`)}>
+                `ผูกบัญชีกับพนักงาน ${e.target.value} แล้ว`)}>
               {/* no "unlink": an account without an employee code could not sign in */}
               {!u.employee_id && <option value="" disabled>— เลือกพนักงาน —</option>}
               {empOptions(u.id)}
@@ -252,7 +252,7 @@ export function UsersPanel() {
       <form className="add-user cfg-add" onSubmit={add}>
         <b className="cfg-add-title">＋ เพิ่มผู้ใช้ใหม่</b>
         <div className="grid">
-          <label>พนักงาน (รหัสพนักงาน = ใช้เข้าสู่ระบบ)
+          <label>พนักงาน
             <select value={form.employee_id} required
               onChange={(e) => setForm({ ...form, employee_id: e.target.value, display_name: form.display_name || (employees.find((x) => x.id === e.target.value)?.name ?? '') })}>
               <option value="">— เลือกพนักงาน —</option>

@@ -61,7 +61,7 @@ export async function assertEmployeesExist(env: Env, ids: string[]) {
   ).bind(JSON.stringify(uniq)).all<{ id: string }>();
   const found = new Set(results.map((r) => r.id));
   const missing = uniq.filter((id) => !found.has(id));
-  if (missing.length) throw bad(`ไม่พบพนักงานที่เลือก ${missing.length} คนในระบบ — โหลดหน้าใหม่แล้วเลือกอีกครั้ง`);
+  if (missing.length) throw bad(`ไม่พบพนักงานที่เลือก ${missing.length} คนในระบบ`);
 }
 
 export function dateFilter(url: URL): { sql: string; args: string[] } {
@@ -143,7 +143,7 @@ export async function putEmployee({ env, actor, req, params }: Ctx) {
   } else if (codeSent) {
     // the code is the sign-in name: an employee with an account must keep one (it can be changed, not removed)
     const acc = await env.DB.prepare(`SELECT id FROM users WHERE employee_id = ?1`).bind(id).first<{ id: string }>();
-    if (acc) throw conflict(`ลบรหัสพนักงานของ ${await empLabel(env, id)} ไม่ได้ — พนักงานคนนี้มีบัญชีและใช้รหัสนี้เข้าสู่ระบบ (เปลี่ยนเป็นรหัสใหม่ได้)`);
+    if (acc) throw conflict(`ลบรหัสพนักงานของ ${await empLabel(env, id)} ไม่ได้ · พนักงานคนนี้มีบัญชีและใช้รหัสนี้เข้าสู่ระบบ (เปลี่ยนเป็นรหัสใหม่ได้)`);
   }
 
   let role: string | null = null;
@@ -231,7 +231,7 @@ export async function deleteEmployee({ env, actor, params }: Ctx) {
   requireRole(actor, 'admin');
   const id = employeeId(decodeURIComponent(params[0]));
   const e = await env.DB.prepare(`SELECT name, emp_code FROM employees WHERE id = ?1`).bind(id).first<{ name: string; emp_code: string | null }>();
-  if (!e) throw notFound('ไม่พบพนักงานคนนี้ (อาจถูกลบไปแล้ว)');
+  if (!e) throw notFound('ไม่พบพนักงานคนนี้');
   const r = await env.DB.prepare(
     `SELECT EXISTS (SELECT 1 FROM users WHERE employee_id = ?1) AS account,
             EXISTS (SELECT 1 FROM vehicle_inspections WHERE dman_id = ?1 OR helper1_id = ?1 OR helper2_id = ?1)
@@ -239,8 +239,8 @@ export async function deleteEmployee({ env, actor, params }: Ctx) {
          OR EXISTS (SELECT 1 FROM trip_activities WHERE dman_id = ?1) AS history`,
   ).bind(id).first<{ account: number; history: number }>();
   const who = e.name || e.emp_code || 'พนักงานคนนี้';
-  if (r?.account) throw conflict(`ลบ ${who} ไม่ได้ — มีบัญชีเข้าสู่ระบบผูกอยู่ ลบบัญชีในกล่องผู้ใช้งานระบบก่อน หรือปิดสถานะเป็น "ปิดอยู่" แทน`);
-  if (r?.history) throw conflict(`ลบ ${who} ไม่ได้ — มีประวัติการตรวจรถ / PPE / เวลาทำงานแล้ว ให้ปิดสถานะเป็น "ปิดอยู่" แทน`);
+  if (r?.account) throw conflict(`ลบ ${who} ไม่ได้ · มีบัญชีเข้าสู่ระบบผูกอยู่ ลบบัญชีในกล่องผู้ใช้งานระบบก่อน หรือปิดสถานะเป็น "ปิดอยู่" แทน`);
+  if (r?.history) throw conflict(`ลบ ${who} ไม่ได้ · มีประวัติการตรวจรถ / PPE / เวลาทำงานแล้ว ให้ปิดสถานะเป็น "ปิดอยู่" แทน`);
   await env.DB.batch([
     env.DB.prepare(`DELETE FROM employees WHERE id = ?1`).bind(id),
     audit(env, actor, 'delete', 'employees', id, { name: e.name, code: e.emp_code }),
@@ -440,7 +440,7 @@ export async function saveVehicleInspection({ env, actor, req, exec }: Ctx) {
 
   // reference checks with clear messages (the DB enforces them again)
   const vehicle = await findVehicleByPlate(env, p);
-  if (!vehicle) throw bad(`ยังไม่ได้ลงทะเบียนรถ ${p} — เพิ่มได้ที่แท็บตั้งค่า`);
+  if (!vehicle) throw bad(`ยังไม่ได้ลงทะเบียนรถ ${p}`);
   await assertEmployeesExist(env, crew);
   const [items, slots] = await env.DB.batch([
     env.DB.prepare(`SELECT item_no, active FROM check_items`),
@@ -453,7 +453,7 @@ export async function saveVehicleInspection({ env, actor, req, exec }: Ctx) {
   // every active item must be checked — on the first send and on every fix
   const missingItems = itemRows.filter((r) => r.active === 1 && !(String(r.item_no) in results)).map((r) => r.item_no).sort((a, b) => a - b);
   if (missingItems.length) {
-    throw bad(`ตรวจให้ครบทุกข้อก่อนส่ง — ยังไม่ได้ตรวจ ${missingItems.length} ข้อ (ข้อ ${missingItems.slice(0, 10).join(', ')}${missingItems.length > 10 ? ' …' : ''})`);
+    throw bad(`ยังไม่ได้ตรวจ ${missingItems.length} ข้อ (ข้อ ${missingItems.slice(0, 10).join(', ')}${missingItems.length > 10 ? ' …' : ''})`);
   }
   const slotSet = new Set((slots.results as { code: string }[]).map((r) => r.code));
   const badSlot = photoKeys.find(([s]) => !slotSet.has(s));
@@ -469,14 +469,14 @@ export async function saveVehicleInspection({ env, actor, req, exec }: Ctx) {
       `SELECT vi.id, vi.approved_at, vi.inspect_date, vi.inspect_time, vi.created_by, vi.dman_id, vi.helper1_id, vi.helper2_id, v.plate
          FROM vehicle_inspections vi JOIN vehicles v ON v.id = vi.vehicle_id WHERE vi.id = ?1`,
     ).bind(reqId).first<CheckOwner & { id: string; approved_at: string | null; inspect_date: string; inspect_time: string | null; plate: string }>();
-    if (!cur) throw notFound('ไม่พบบันทึกนี้ (อาจถูกลบไปแล้ว)');
+    if (!cur) throw notFound('ไม่พบบันทึกนี้');
     // only the team of that check may change it (who saved it, its D-Man or helpers)
     assertMyCheck(actor, cur, cur.plate);
     owner = cur.created_by;
     // editing keeps the original date and time
     date = cur.inspect_date;
     time = cur.inspect_time;
-    if (cur.approved_at) throw conflict('รายการนี้หัวหน้าอนุมัติแล้ว แก้ไขไม่ได้ (ต้องยกเลิกอนุมัติก่อน)');
+    if (cur.approved_at) throw conflict('รายการนี้หัวหน้าอนุมัติแล้ว แก้ไขไม่ได้');
     const clash = await env.DB.prepare(
       `SELECT id FROM vehicle_inspections WHERE inspect_date = ?1 AND vehicle_id = ?2 AND id <> ?3`,
     ).bind(date, vehicle.id, reqId).first();
@@ -488,7 +488,7 @@ export async function saveVehicleInspection({ env, actor, req, exec }: Ctx) {
     ).bind(date, vehicle.id).first<CheckOwner & { id: string; approved_at: string | null }>();
     // this vehicle is already checked today: only its team may send it again (another team cannot overwrite it)
     if (cur) { assertMyCheck(actor, cur, vehicle.plate); owner = cur.created_by; }
-    if (cur?.approved_at) throw conflict('รายการนี้หัวหน้าอนุมัติแล้ว แก้ไขไม่ได้ (ต้องยกเลิกอนุมัติก่อน)');
+    if (cur?.approved_at) throw conflict('รายการนี้หัวหน้าอนุมัติแล้ว แก้ไขไม่ได้');
     if (!cur && vehicle.active !== 1) throw bad(`รถ ${vehicle.plate} ปิดใช้งานแล้ว เปิดใช้งานใหม่ได้ที่แท็บตั้งค่า`);
     // one vehicle a day: someone who already checked (or is in the crew of) another vehicle today cannot check a second one
     if (!cur) {
@@ -498,7 +498,7 @@ export async function saveVehicleInspection({ env, actor, req, exec }: Ctx) {
             AND (vi.created_by = ?3 OR (?4 IS NOT NULL AND ?4 IN (vi.dman_id, vi.helper1_id, vi.helper2_id)))
           LIMIT 1`,
       ).bind(date, vehicle.id, actor.id, actor.employee_id ?? null).first<{ plate: string }>();
-      if (other) throw conflict(`วันนี้คุณตรวจรถ ${other.plate} ไปแล้ว — ตรวจรถได้วันละ 1 คัน (แก้ไขการตรวจคันเดิมได้)`);
+      if (other) throw conflict(`วันนี้คุณตรวจรถ ${other.plate} ไปแล้ว · ตรวจรถได้วันละ 1 คัน`);
     }
     isNew = !cur;
     id = cur?.id ?? crypto.randomUUID();
@@ -595,8 +595,8 @@ export async function deleteVehicleInspection({ env, actor, params, exec }: Ctx)
   const cur = await env.DB.prepare(
     `SELECT v.id, v.inspect_date, v.approved_at, vh.plate FROM vehicle_inspections v JOIN vehicles vh ON vh.id = v.vehicle_id WHERE v.id = ?1`,
   ).bind(id).first<{ id: string; inspect_date: string; approved_at: string | null; plate: string }>();
-  if (!cur) throw notFound('ไม่พบบันทึกนี้ (อาจถูกลบไปแล้ว)');
-  if (cur.approved_at) throw conflict('รายการนี้หัวหน้าอนุมัติแล้ว ลบไม่ได้ (ต้องยกเลิกอนุมัติก่อน)');
+  if (!cur) throw notFound('ไม่พบบันทึกนี้');
+  if (cur.approved_at) throw conflict('รายการนี้หัวหน้าอนุมัติแล้ว ลบไม่ได้');
   const { results } = await env.DB.prepare(INSPECTION_PHOTO_KEYS_SQL).bind(id).all<{ k: string }>();
   await env.DB.batch([
     audit(env, actor, 'delete', 'vehicle_inspections', id, { date: cur.inspect_date, plate: cur.plate }),
@@ -681,7 +681,7 @@ export function assertMyCheck(actor: Actor, c: CheckOwner, plateText: string) {
   if (actor.role === 'admin') return;
   if (c.created_by === actor.id) return;
   if (actor.employee_id && [c.dman_id, c.helper1_id, c.helper2_id].includes(actor.employee_id)) return;
-  throw forbidden(`รถ ${plateText} วันนี้ไม่ได้อยู่ในทีมของคุณ — ทำได้เฉพาะรถที่คุณตรวจเอง หรือที่คุณอยู่ในทีม`);
+  throw forbidden(`รถ ${plateText} วันนี้ไม่ได้อยู่ในทีมของคุณ`);
 }
 
 export async function savePpeInspections({ env, actor, req }: Ctx) {
@@ -710,15 +710,15 @@ export async function savePpeInspections({ env, actor, req }: Ctx) {
 
   // PPE follows today's vehicle check of this vehicle: only its crew, inspected by its D-Man
   const vehicle = await findVehicleByPlate(env, p);
-  if (!vehicle) throw bad(`ยังไม่ได้ลงทะเบียนรถ ${p} — เพิ่มได้ที่แท็บตั้งค่า`);
+  if (!vehicle) throw bad(`ยังไม่ได้ลงทะเบียนรถ ${p}`);
   const vi = await env.DB.prepare(
     `SELECT created_by, dman_id, helper1_id, helper2_id FROM vehicle_inspections WHERE inspect_date = ?1 AND vehicle_id = ?2`,
   ).bind(date, vehicle.id).first<CheckOwner>();
-  if (!vi) throw bad(`ยังไม่ได้ตรวจรถทะเบียน ${vehicle.plate} วันนี้ — ตรวจรถก่อนแล้วค่อยตรวจ PPE`);
+  if (!vi) throw bad(`ยังไม่ได้ตรวจรถทะเบียน ${vehicle.plate} วันนี้`);
   assertMyCheck(actor, vi, vehicle.plate);
   const crew = new Set([vi.dman_id, vi.helper1_id, vi.helper2_id].filter((x): x is string => !!x));
   const outsider = emps.find((e) => !crew.has(e));
-  if (outsider) throw bad(`${await empLabel(env, outsider)} ไม่ได้อยู่ในทีมงานของรถ ${vehicle.plate} วันนี้ (ตรวจ PPE ได้เฉพาะทีมที่เลือกตอนตรวจรถ)`);
+  if (outsider) throw bad(`${await empLabel(env, outsider)} ไม่ได้อยู่ในทีมงานของรถ ${vehicle.plate} วันนี้`);
   const inspector = vi.dman_id;
   await assertEmployeesExist(env, [inspector, ...emps]);
   const { results: codes } = await env.DB.prepare(`SELECT code FROM ppe_items`).all<{ code: string }>();
@@ -771,8 +771,8 @@ export async function deletePpeInspection({ env, actor, params }: Ctx) {
   const id = decodeURIComponent(params[0]);
   const cur = await env.DB.prepare(`SELECT id, inspect_date, employee_id, approved_at FROM ppe_inspections WHERE id = ?1`)
     .bind(id).first<{ id: string; inspect_date: string; employee_id: string; approved_at: string | null }>();
-  if (!cur) throw notFound('ไม่พบบันทึกนี้ (อาจถูกลบไปแล้ว)');
-  if (cur.approved_at) throw conflict('รายการนี้หัวหน้าอนุมัติแล้ว ลบไม่ได้ (ต้องยกเลิกอนุมัติก่อน)');
+  if (!cur) throw notFound('ไม่พบบันทึกนี้');
+  if (cur.approved_at) throw conflict('รายการนี้หัวหน้าอนุมัติแล้ว ลบไม่ได้');
   await env.DB.batch([
     audit(env, actor, 'delete', 'ppe_inspections', id, { date: cur.inspect_date, employee: cur.employee_id }),
     env.DB.prepare(`DELETE FROM ppe_inspections WHERE id = ?1`).bind(id),
@@ -876,7 +876,7 @@ export async function uploadPhoto({ env, actor, req, url }: Ctx) {
   let key: string;
   if (plateIn) {
     const veh = await findVehicleByPlate(env, plate(plateIn));
-    if (!veh) throw bad(`ยังไม่ได้ลงทะเบียนรถ ${plateIn} — เพิ่มได้ที่แท็บตั้งค่า`);
+    if (!veh) throw bad(`ยังไม่ได้ลงทะเบียนรถ ${plateIn}`);
     if (!/^(?:[a-z]{2,12}|item\d{2})$/.test(slotIn)) throw bad('ช่องรูปไม่ถูกต้อง');
     const p = photoPlate(veh.plate);
     if (!p) throw bad('ทะเบียนรถไม่ถูกต้อง');

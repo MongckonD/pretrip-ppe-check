@@ -46,7 +46,7 @@ export function ImportBox() {
   return (
     <section className="panel cfg-box imp-box">
       <CfgHead icon={<TableIcon />} title="นำเข้าข้อมูลจากไฟล์"
-        sub="เพิ่ม / อัปเดตข้อมูลทีละหลายรายการจากไฟล์ Excel (.xlsx) หรือ CSV · ตรวจทุกแถวก่อนบันทึก" />
+        sub="ไฟล์ Excel (.xlsx) หรือ CSV" />
       <div className="imp-kind" role="tablist" aria-label="ข้อมูลที่จะนำเข้า">
         <button type="button" role="tab" aria-selected={kind === 'emp'} onClick={() => setKind('emp')}>พนักงาน + บัญชีเข้าสู่ระบบ</button>
         <button type="button" role="tab" aria-selected={kind === 'veh'} onClick={() => setKind('veh')}>ทะเบียนรถ</button>
@@ -139,7 +139,7 @@ export function ImportEmployees() {
       {isTestMode ? <div className="empty">โหมดทดสอบ: ใช้ได้เมื่อเชื่อมระบบจริง (ต้องสร้างบัญชีผู้ใช้)</div> : (<>
         <ol className="imp-steps">
           <li>
-            <b>ดาวน์โหลดไฟล์ตัวอย่าง</b> แล้วกรอกใน Excel (หรือใช้ไฟล์ที่ export จาก SAP ที่มีหัวคอลัมน์ตรงกัน)
+            <b>ดาวน์โหลดไฟล์ตัวอย่าง</b> แล้วกรอกใน Excel
             <div className="row mt-s"><button type="button" className="btn ghost sm" onClick={template}><span className="ii" aria-hidden><DownloadIcon /></span>ไฟล์ตัวอย่าง (.csv)</button></div>
             <details className="imp-help">
               <summary>คอลัมน์ในไฟล์</summary>
@@ -150,12 +150,11 @@ export function ImportEmployees() {
                   <tr><th>{HEAD.role}</th><td>ใช้ได้: {roles.join(', ') || '—'}</td></tr>
                 </tbody>
               </table>
-              <p className="note">ทุกคนในไฟล์ได้บัญชีเข้าสู่ระบบด้วยรหัสพนักงาน สิทธิ์ "ผู้ใช้" และรหัสผ่านเริ่มต้น 123456 (ต้องตั้งใหม่ตอนเข้าครั้งแรก)
-                · คนที่มีบัญชีอยู่แล้วจะไม่ถูกแก้ · เปลี่ยนเป็นผู้ดูแลระบบได้ที่การ์ดผู้ใช้</p>
+              <p className="note">รหัสผ่านเริ่มต้น 123456 (เปลี่ยนตอนเข้าครั้งแรก)</p>
             </details>
           </li>
           <li>
-            <b>เลือกไฟล์</b> ระบบจะตรวจทุกแถวก่อน ยังไม่บันทึกอะไร
+            <b>เลือกไฟล์</b>
             <div className="row mt-s">
               <input ref={fileRef} type="file" accept=".xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
                 className="imp-file" aria-label="เลือกไฟล์ Excel หรือ CSV" disabled={step === 'checking' || step === 'importing'}
@@ -194,7 +193,7 @@ export function ImportEmployees() {
             {withPw.length > 0 && (
               <div className="imp-pw">
                 <b>รหัสผ่านชั่วคราวของบัญชีใหม่ {withPw.length} บัญชี</b>
-                <p className="note">แสดงครั้งเดียว — ดาวน์โหลดหรือจดไว้แจกพนักงาน แล้วลบไฟล์ทิ้งหลังแจกเสร็จ · ทุกคนต้องตั้งรหัสผ่านใหม่ตอนเข้าครั้งแรก</p>
+                <p className="note">แสดงครั้งเดียว ดาวน์โหลดหรือจดไว้ก่อนปิด</p>
                 <table className="vs-tbl imp-tbl">
                   <thead><tr><th>รหัสพนักงาน</th><th>ชื่อ</th><th>รหัสผ่านชั่วคราว</th></tr></thead>
                   <tbody>{withPw.map((r) => <tr key={r.code}><td className="mono">{r.code}</td><td>{r.name}</td><td className="mono"><b>{r.temp_password}</b></td></tr>)}</tbody>

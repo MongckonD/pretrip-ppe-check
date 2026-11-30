@@ -76,7 +76,7 @@ export function LoginForm({ onDone, notice }: { onDone: (me: Me) => void; notice
         <PasswordInput label="รหัสผ่าน" value={password} onChange={setPassword} autoComplete="current-password" />
         {error && <div className="form-error" role="alert">{error}</div>}
         <button className="btn" type="submit" disabled={busy}>{busy ? 'กำลังเข้าสู่ระบบ…' : 'เข้าสู่ระบบ'}</button>
-        <p className="note">ลืมรหัสผ่าน ติดต่อผู้ดูแลระบบเพื่อตั้งรหัสใหม่</p>
+        <p className="note">ลืมรหัสผ่าน ติดต่อผู้ดูแลระบบ</p>
         <p className="login-ver">เวอร์ชัน {APP_VERSION}</p>
       </form>
     </Card>
@@ -101,12 +101,12 @@ export function SetupForm({ onDone }: { onDone: (me: Me) => void }) {
   }
 
   return (
-    <Card title="ตั้งค่าครั้งแรก" sub="ยังไม่มีผู้ใช้ในระบบ สร้างบัญชีผู้ดูแลระบบ (admin) คนแรก แล้วค่อยเพิ่มพนักงานคนอื่นได้ที่แท็บตั้งค่า">
+    <Card title="ตั้งค่าครั้งแรก" sub="สร้างบัญชีผู้ดูแลระบบคนแรก">
       <form className="login-form" onSubmit={submit}>
         <label>รหัสพนักงาน
           <input value={username} onChange={(e) => setUsername(e.target.value.toUpperCase().replace(/[^A-Z0-9-]/g, ''))} autoComplete="username"
             autoCapitalize="characters" autoCorrect="off" spellCheck={false} placeholder="เช่น 650123" maxLength={20} autoFocus required />
-          <span className="note">ใช้เข้าสู่ระบบ · ตัวอักษรภาษาอังกฤษ ตัวเลข หรือ - ไม่เกิน 20 ตัว</span>
+          <span className="note">ภาษาอังกฤษ ตัวเลข หรือ - ไม่เกิน 20 ตัว</span>
         </label>
         <label>ชื่อ-นามสกุล
           <input value={name} onChange={(e) => setName(e.target.value)} placeholder="เช่น สมชาย ใจดี" required />
@@ -146,7 +146,7 @@ export function ChangePasswordForm(props: { forced?: boolean; onDone: () => void
       )}
       <PasswordInput label="รหัสผ่านใหม่" value={next} onChange={setNext} autoComplete="new-password" autoFocus={props.forced} />
       <PasswordInput label="ยืนยันรหัสผ่านใหม่" value={confirm} onChange={setConfirm} autoComplete="new-password" />
-      <span className="note">{PW_RULE} · เครื่องอื่นที่ login บัญชีนี้อยู่จะถูกออกจากระบบ</span>
+      <span className="note">{PW_RULE}</span>
       {error && <div className="form-error" role="alert">{error}</div>}
       <div className="row">
         <button className="btn" type="submit" disabled={busy}>{busy ? 'กำลังบันทึก…' : 'เปลี่ยนรหัสผ่าน'}</button>
@@ -157,7 +157,7 @@ export function ChangePasswordForm(props: { forced?: boolean; onDone: () => void
   );
 
   if (props.forced) {
-    return <Card title="ตั้งรหัสผ่านใหม่" sub="เข้าใช้งานครั้งแรก กรุณาตั้งรหัสผ่านของคุณเองก่อนใช้งาน">{form}</Card>;
+    return <Card title="ตั้งรหัสผ่านใหม่" sub="ตั้งรหัสผ่านของคุณก่อนใช้งาน">{form}</Card>;
   }
   return (
     <section className="panel pw-panel">

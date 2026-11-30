@@ -27,7 +27,7 @@ export function checkBadge(mine: VehicleInspection[]): CheckBadge | undefined {
   if (rejected.length) {
     return {
       tone: 'bad', text: mine.length > 1 ? `ไม่อนุมัติ ${rejected.length}/${mine.length}` : 'ไม่อนุมัติ',
-      title: 'หัวหน้าไม่อนุมัติ — เปิดแท็บตรวจรถเพื่อดูเหตุผลและแก้ไข',
+      title: 'หัวหน้าไม่อนุมัติ · ดูเหตุผลที่แท็บตรวจรถ',
     };
   }
   const ok = mine.filter((c) => c.approved_at).length;

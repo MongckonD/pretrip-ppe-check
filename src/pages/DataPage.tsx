@@ -15,7 +15,7 @@ import { useEffect, useState } from 'react';
 import { useMaster, type MasterCtx } from '../components/MasterContext';
 import { RefreshButton } from '../components/RefreshButton';
 import { adminStoreLog, listPpeInspections, listStoreVisitReport, listTripActivities, listVehicleInspections } from '../lib/api';
-import { storeMin, tm, travelMin, travelNote } from '../lib/storeLog';
+import { activeStores, cancelText, storeMin, tm, travelMin, travelNote } from '../lib/storeLog';
 import { FEATURES } from '../lib/features';
 import { hhmm, storeTypeName, type StoreType } from '../lib/storeVisit';
 import type { PpeInspection, StoreEquipSlot, StoreLogReport, StoreVisitReportRow, TripActivity, VehicleInspection } from '../lib/types';
@@ -124,10 +124,10 @@ const byDayPlate = (r: StoreLogReport) => [...r.days].sort((a, b) => a.date.loca
 
 /** 1 row = 1 store: arrival, travel time to it, time inside, type, cases, photos */
 function storeLogTable(r: StoreLogReport): Table {
-  const head = ['วันที่', 'เดือน', 'ทะเบียนรถ', 'ชื่อ D-Man', 'เริ่มงาน', 'ร้านที่', 'เวลาถึงร้าน (รูปหน้าร้าน)', 'เริ่มจับเวลา', 'หยุดจับเวลา',
+  const head = ['วันที่', 'เดือน', 'ทะเบียนรถ', 'ชื่อ D-Man', 'เริ่มงาน', 'ร้านที่', 'สถานะร้าน', 'เหตุผลที่ยกเลิก', 'เวลาถึงร้าน (รูปหน้าร้าน)', 'เริ่มจับเวลา', 'หยุดจับเวลา',
     'เวลาเดินทางมาร้านนี้ (นาที)', 'เดินทางนับจาก', 'เวลาในร้าน (นาที)', 'ประเภทร้าน', 'ลังที่ต้องส่ง', 'รูปหน้าร้าน', ...EQUIP.map((x) => `รูป ${x.name}`), 'เพิ่มร้านโดย'];
   const rows = byDayPlate(r).flatMap((d) => d.stores.map((s, i) => [
-    d.date, d.date.slice(0, 7), d.plate, d.dman, tm(d.work_started_at), i + 1, s.time, tm(s.started_at), tm(s.ended_at),
+    d.date, d.date.slice(0, 7), d.plate, d.dman, tm(d.work_started_at), i + 1, s.cancel ? 'ยกเลิก' : 'ส่ง', s.cancel ? cancelText(s.cancel) : '', s.time, tm(s.started_at), tm(s.ended_at),
     min1(travelMin(d, i)), travelNote(d, i), min1(storeMin(s)), s.store_type ? storeTypeName(s.store_type as StoreType) : '', s.cases ?? '',
     s.url ? 'มี' : '', ...EQUIP.map((x) => (s.equipment[x.slot] ? 'มี' : '')), s.by,
   ]));
@@ -136,10 +136,10 @@ function storeLogTable(r: StoreLogReport): Table {
 
 /** 1 row = 1 vehicle / day: work times, number of stores, money handed over at the branch */
 function moneyTable(r: StoreLogReport): Table {
-  const head = ['วันที่', 'เดือน', 'ทะเบียนรถ', 'ชื่อ D-Man', 'เริ่มงาน', 'จบงาน', 'จำนวนร้าน', 'ลังรวม', 'ส่งมอบเงิน', 'ส่งมอบเงิน บันทึกโดย'];
+  const head = ['วันที่', 'เดือน', 'ทะเบียนรถ', 'ชื่อ D-Man', 'เริ่มงาน', 'จบงาน', 'จำนวนร้านที่ส่ง', 'ร้านที่ยกเลิก', 'ลังรวม', 'ส่งมอบเงิน', 'ส่งมอบเงิน บันทึกโดย'];
   const rows = byDayPlate(r).map((d) => [
-    d.date, d.date.slice(0, 7), d.plate, d.dman, tm(d.work_started_at), tm(d.work_ended_at), d.stores.length,
-    d.stores.reduce((n, s) => n + (s.cases ?? 0), 0), d.money?.time ?? '', d.money?.by ?? '',
+    d.date, d.date.slice(0, 7), d.plate, d.dman, tm(d.work_started_at), tm(d.work_ended_at), activeStores(d.stores).length, d.stores.length - activeStores(d.stores).length,
+    activeStores(d.stores).reduce((n, s) => n + (s.cases ?? 0), 0), d.money?.time ?? '', d.money?.by ?? '',
   ]);
   return { head, rows, codeFrom: -1, codeTo: -1 };
 }
@@ -168,9 +168,9 @@ type Tab = 'car' | 'ppe' | 'work' | 'store' | 'storelog';
 const TABS: { key: Tab; title: string; note: string }[] = [
   { key: 'car', title: 'DATA รถ', note: '1 แถว = รถ 1 คัน / วัน · 1 = ผ่าน, 2 = ไม่ผ่าน, 3 = ไม่เกี่ยวข้อง' },
   { key: 'ppe', title: 'DATA PPE', note: '1 แถว = พนักงาน 1 คน / วัน · 1 = มี, 2 = ไม่มี, 3 = ไม่เกี่ยวข้อง' },
-  { key: 'work', title: 'DATA เวลาทำงาน', note: '1 แถว = รถ 1 คัน / วัน · เวลาเริ่ม–จบงานจากเซิร์ฟเวอร์' },
-  { key: 'storelog', title: 'DATA เวลาร้านค้า', note: '1 แถว = ร้าน 1 ร้าน · เวลาเดินทาง: ร้านแรกนับจากเริ่มงาน, ร้านถัดไปนับจากหยุดเวลาร้านก่อนหน้า ถึงเริ่มจับเวลาร้านนี้ (เวลาจากเซิร์ฟเวอร์)' },
-  { key: 'store', title: 'DATA ร้านค้า', note: '1 แถว = ร้าน 1 ร้านในแผนส่ง / วัน · แผนส่ง + สถานะและเวลาที่ร้าน (เวลาจากเซิร์ฟเวอร์)' },
+  { key: 'work', title: 'DATA เวลาทำงาน', note: '1 แถว = รถ 1 คัน / วัน' },
+  { key: 'storelog', title: 'DATA เวลาร้านค้า', note: '1 แถว = ร้าน 1 ร้าน' },
+  { key: 'store', title: 'DATA ร้านค้า', note: '1 แถว = ร้าน 1 ร้านในแผนส่ง / วัน · แผนส่ง + สถานะและเวลาที่ร้าน' },
 ];
 const TAB_KEY = 'admin-data-tab';
 const readTab = (): Tab => { try { const t = localStorage.getItem(TAB_KEY) as Tab | null; return t && TABS.some((x) => x.key === t) ? t : 'car'; } catch { return 'car'; } };
@@ -194,14 +194,14 @@ function useTabData(tab: Tab, month: string, reloadKey: number) {
         const [trips, veh] = await Promise.all([listTripActivities({ month }), listVehicleInspections({ month })]);
         return [
           { table: workTable(trips, master) },
-          { key: 'work-employee', title: 'เวลาทำงานของพนักงาน', note: '1 แถว = พนักงาน 1 คน / วัน · D-Man และ Helper ของรถคันนั้นได้เวลาทำงานเท่ากับรถ (นับแบบเดียวกับ "ชั่วโมงรวม" ในหน้าสรุป)', table: employeeWorkTable(veh, trips, master) },
+          { key: 'work-employee', title: 'เวลาทำงานของพนักงาน', note: '1 แถว = พนักงาน 1 คน / วัน', table: employeeWorkTable(veh, trips, master) },
         ];
       }
       if (tab === 'storelog') {
         const r = await adminStoreLog(`${month}-01`, lastDay(month));
         return [
           { table: storeLogTable(r) },
-          ...(r.money ? [{ key: 'storelog-money', title: 'เวลาส่งมอบเงินที่สาขา', note: '1 แถว = รถ 1 คัน / วัน · เวลาที่กด "ส่งมอบเงินที่สาขา" (เวลาจากเซิร์ฟเวอร์)', table: moneyTable(r) }] : []),
+          ...(r.money ? [{ key: 'storelog-money', title: 'เวลาส่งมอบเงินที่สาขา', note: '1 แถว = รถ 1 คัน / วัน', table: moneyTable(r) }] : []),
         ];
       }
       return [{ table: storeTable(await listStoreVisitReport(`${month}-01`, lastDay(month))) }];
@@ -229,7 +229,7 @@ export function DataPage({ month, setMonth }: { month: string; setMonth: (m: str
         <div className="row spread">
           <div>
             <h2 className="flush">ตารางข้อมูล</h2>
-            <span className="note">ข้อมูลดิบรายเดือน · เลือกแท็บแล้วดาวน์โหลด CSV ไปใช้ต่อใน Excel ได้</span>
+            <span className="note">ข้อมูลดิบรายเดือน</span>
           </div>
           <div className="row">
             <label className="month-pick">เดือน<input type="month" value={month} onChange={(e) => e.target.value && setMonth(e.target.value)} /></label>

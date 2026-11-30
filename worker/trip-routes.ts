@@ -47,10 +47,10 @@ export async function deleteTripActivity({ env, actor, params }: Ctx) {
        LEFT JOIN vehicle_inspections vi ON vi.id = t.vehicle_inspection_id
       WHERE t.id = ?1`,
   ).bind(id).first<CheckOwner & { id: string; activity_date: string; trip_by: string | null; plate: string; has_visits: number }>();
-  if (!cur) throw notFound('ไม่พบบันทึกนี้ (อาจถูกลบไปแล้ว)');
+  if (!cur) throw notFound('ไม่พบบันทึกนี้');
   // same team rule as start / end (before: any staff account could delete any vehicle's record)
   if (cur.trip_by !== actor.id) assertMyCheck(actor, cur, cur.plate);
-  if (cur.has_visits) throw conflict(`รถ ${cur.plate} มีการจับเวลาร้านค้าของวันนี้แล้ว — ลบบันทึกเริ่มงานไม่ได้`);
+  if (cur.has_visits) throw conflict(`รถ ${cur.plate} มีการจับเวลาร้านค้าของวันนี้แล้ว · ลบบันทึกเริ่มงานไม่ได้`);
   await env.DB.batch([
     audit(env, actor, 'delete', 'trip_activities', id, { date: cur.activity_date, plate: cur.plate }),
     env.DB.prepare(`DELETE FROM trip_activities WHERE id = ?1`).bind(id),
@@ -65,11 +65,11 @@ export async function startWork({ env, actor, req }: Ctx) {
   const p = plate(b.plate);
   const date = todayTH();
   const vehicle = await findVehicleByPlate(env, p);
-  if (!vehicle) throw bad(`ยังไม่ได้ลงทะเบียนรถ ${p} — เพิ่มได้ที่แท็บตั้งค่า`);
+  if (!vehicle) throw bad(`ยังไม่ได้ลงทะเบียนรถ ${p}`);
   const vi = await env.DB.prepare(
     `SELECT id, created_by, dman_id, helper1_id, helper2_id FROM vehicle_inspections WHERE inspect_date = ?1 AND vehicle_id = ?2`,
   ).bind(date, vehicle.id).first<CheckOwner & { id: string }>();
-  if (!vi) throw bad(`ยังไม่ได้ตรวจรถทะเบียน ${vehicle.plate} วันนี้ — ตรวจรถก่อนแล้วค่อยเริ่มการทำงาน`);
+  if (!vi) throw bad(`ยังไม่ได้ตรวจรถทะเบียน ${vehicle.plate} วันนี้`);
   assertMyCheck(actor, vi, vehicle.plate);
   const cur = await env.DB.prepare(`SELECT id FROM trip_activities WHERE activity_date = ?1 AND vehicle_id = ?2`)
     .bind(date, vehicle.id).first<{ id: string }>();
@@ -98,7 +98,7 @@ export async function endWork({ env, actor, params }: Ctx) {
      LEFT JOIN vehicle_inspections vi ON vi.id = t.vehicle_inspection_id
      WHERE t.id = ?1`,
   ).bind(id).first<CheckOwner & { work_ended_at: string | null; trip_by: string | null; plate: string }>();
-  if (!cur) throw notFound('ไม่พบบันทึกนี้ (อาจถูกลบไปแล้ว)');
+  if (!cur) throw notFound('ไม่พบบันทึกนี้');
   // whoever started the clock may stop it; otherwise the same team rule as the start
   if (cur.trip_by !== actor.id) assertMyCheck(actor, cur, cur.plate);
   if (cur.work_ended_at) throw conflict('จบงานไปแล้ว');
@@ -116,7 +116,7 @@ export async function endWork({ env, actor, params }: Ctx) {
          FROM trip_activities t JOIN store_photos p ON p.photo_date = t.activity_date AND p.vehicle_id = t.vehicle_id
         WHERE t.id = ?1 AND p.started_at IS NOT NULL AND p.ended_at IS NULL LIMIT 1`,
     ).bind(id).first<{ n: number }>();
-    if (running) throw conflict(`ยังจับเวลาในร้านที่ ${running.n} อยู่ — หยุดจับเวลาร้านนั้นก่อน จึงจะจบงานได้`);
+    if (running) throw conflict(`ยังจับเวลาร้านที่ ${running.n} อยู่`);
   }
   const now = new Date().toISOString();
   await env.DB.batch([
