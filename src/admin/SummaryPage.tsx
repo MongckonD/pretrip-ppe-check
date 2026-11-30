@@ -276,7 +276,7 @@ function HoursDialog({ from: from0, to: to0, onClose }: { from: string; to: stri
           <input type="search" className="dlg-q" placeholder="ค้นหาชื่อ / รหัส…" aria-label="ค้นหาพนักงาน" value={q} onChange={(e) => setQ(e.target.value)} />
         </div>
         <p className="note flush-note">
-          ช่วง {mdy(range.from)} – {mdy(range.to)} · นับทุกคนในทีม (D-Man และ Helper) เฉพาะวันที่กดจบงานแล้ว
+          ช่วง {mdy(range.from)} – {mdy(range.to)}
           {running > 0 && ` · ยังทำงานอยู่ ${running} คัน (ยังไม่นับ)`}
         </p>
         {error && <div className="error">{error}</div>}

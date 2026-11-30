@@ -20,7 +20,7 @@ export const {
   getMyLicense, saveMyLicense, listLicenses, licensePhotoUrl,
   listDeliveryPlan, importDeliveryPlan, addDeliveryStop, removeDeliveryStop, clearDeliveryPlan,
   startStoreVisit, endStoreVisit, resumeStoreVisit, saveStoreVisit, failStoreVisit, deleteStoreVisit, devResetStoreVisits, listStoreVisitReport,
-  listStorePhotos, addStorePhoto, replaceStorePhoto, storeTimer, putEquipmentPhoto, deleteEquipmentPhoto, deleteStoreFrontPhoto, saveStoreInfo,
+  listStorePhotos, addStorePhoto, replaceStorePhoto, storeTimer, putEquipmentPhoto, deleteEquipmentPhoto, deleteStoreFrontPhoto, saveStoreInfo, cancelStore, uncancelStore,
   getMoneyHandover, stampMoneyHandover, undoMoneyHandover, adminStoreLog,
 } = api;
 

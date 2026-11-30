@@ -421,7 +421,7 @@ async function vehicleCheckTests(staff) {
   check('no mileage = cannot send', r.st === 400 && /เลขไมล์/.test(r.j?.error), r);
   const some = Object.fromEntries(ACTIVE_ITEMS.slice(0, 3).map((n) => [n, 1]));
   r = await staff('POST', '/api/vehicle-inspections', body('ZT-C1', { results: some }));
-  check('not every item checked = cannot send (names the missing items)', r.st === 400 && /ครบทุกข้อ/.test(r.j?.error), r);
+  check('not every item checked = cannot send (names the missing items)', r.st === 400 && /ยังไม่ได้ตรวจ \d+ ข้อ/.test(r.j?.error), r);
   // staff1 has today's check of 70 1234 (made by this test or earlier): a second vehicle is refused
   const mineToday = sql(`SELECT count(*) n FROM vehicle_inspections WHERE inspect_date = ${q(TODAY)} AND created_by = 'staff1'`)[0].n;
   if (!mineToday) {
@@ -571,7 +571,7 @@ async function storePhotoTests(admin, staffToken, otherToken) {
   check('the next store cannot be added while this store is being timed', r.st === 409 && /ร้านที่ \d+/.test(r.j?.error ?? ''), r);
   if (!hadTrip) {
     r = await staff('POST', `/api/trip-activities/${tripId}/end`, {});
-    check('"จบงาน" waits for the running store timer', r.st === 409 && /จับเวลาในร้าน/.test(r.j?.error ?? ''), r);
+    check('"จบงาน" waits for the running store timer', r.st === 409 && /ยังจับเวลาร้านที่/.test(r.j?.error ?? ''), r);
   }
   r = await other('POST', `/api/store-photos/${id}/end`, {});
   check("another team cannot stop this store's timer (403)", r.st === 403, r);
@@ -647,6 +647,40 @@ async function storePhotoTests(admin, staffToken, otherToken) {
   check('both can be cleared again', r.st === 200 && r.j?.store_type === null && r.j?.cases === null, r);
   const badType = (() => { try { sql(`UPDATE store_photos SET store_type = 'bar' WHERE id = ${q(id ?? '')}`); return 'updated'; } catch (e) { return `${e.message} ${e.stdout ?? ''} ${e.stderr ?? ''}`; } })();
   check('database refuses an unknown store type', /CHECK|constraint/i.test(badType), badType);
+
+  // ยกเลิกร้าน (migration 0034): a new store, timer running, then cancelled with a reason
+  r = await post(staffToken, jpg);
+  if (r.j?.id) created.storePhotos.push(r.j.id);
+  const cx = r.j?.id;
+  check('another store can be added', r.st === 201 && !!cx, r);
+  await staff('POST', `/api/store-photos/${cx}/start`, {});
+  r = await staff('POST', `/api/store-photos/${cx}/cancel`, {});
+  check('cancel needs a reason (400)', r.st === 400, r);
+  r = await staff('POST', `/api/store-photos/${cx}/cancel`, { reason: 'other', note: '  ' });
+  check('"อื่นๆ" needs a note (400)', r.st === 400, r);
+  r = await other('POST', `/api/store-photos/${cx}/cancel`, { reason: 'closed' });
+  check('another team cannot cancel the store (403)', r.st === 403, r);
+  r = await staff('POST', `/api/store-photos/${cx}/cancel`, { reason: 'no_receiver', note: 'โทรแล้วไม่รับ' });
+  check('cancel: reason + note kept, server time, the running timer stops',
+    r.st === 200 && r.j?.cancel?.reason === 'no_receiver' && r.j?.cancel?.note === 'โทรแล้วไม่รับ' && !!r.j?.cancel?.by && !!r.j?.ended_at, r);
+  r = await staff('GET', '/api/store-photos');
+  check('a cancelled store stays in the team list', r.j?.rows?.some((x) => x.id === cx && x.cancel), r.j?.rows?.map((x) => x.cancel));
+  r = await staff('PATCH', `/api/store-photos/${cx}`, { store_type: 'hotel', cases: 1 });
+  check('a cancelled store cannot change (409)', r.st === 409 && /ยกเลิก/.test(r.j?.error ?? ''), r);
+  r = await staff('POST', `/api/store-photos/${cx}/resume`, {});
+  check('nor restart its timer (409)', r.st === 409, r);
+  r = await staff('POST', `/api/store-photos/${cx}/cancel`, { reason: 'closed' });
+  check('cancelling twice → 409', r.st === 409, r);
+  r = await admin('GET', `/api/admin/store-log?from=${TODAY}&to=${TODAY}`);
+  check('admin sees the cancel with its reason', r.st === 200 && r.j?.days?.some((d) => d.stores.some((s) => s.id === cx && s.cancel?.reason === 'no_receiver')), r.j?.days?.length);
+  r = await staff('POST', `/api/store-photos/${cx}/uncancel`, {});
+  check('"กดผิด" clears the cancel', r.st === 200 && r.j?.cancel === null, r);
+  r = await staff('POST', `/api/store-photos/${cx}/uncancel`, {});
+  check('clearing again → 409', r.st === 409, r);
+  const badCancel = (() => { try { sql(`UPDATE store_photos SET cancelled_at = '2026-01-01T00:00:00Z' WHERE id = ${q(cx ?? '')}`); return 'updated'; } catch (e) { return `${e.message} ${e.stdout ?? ''} ${e.stderr ?? ''}`; } })();
+  check('database refuses a cancel without a reason', /STORE_CANCEL/.test(badCancel), badCancel);
+  r = await staff('POST', `/api/store-photos/${cx}/cancel`, { reason: 'mistake' });
+  check('cancel again (leaves no running timer for "จบงาน")', r.st === 200 && r.j?.cancel?.reason === 'mistake', r);
 
   // after "จบงาน" nothing changes any more
   if (!hadTrip) {

@@ -93,7 +93,7 @@ export function PpePage({ goVehicle, goTime }: { goVehicle?: () => void; goTime?
 
   // "รีเฟรช": the team's PPE may have been saved / changed on another phone (not on the form: it keeps what is typed)
   const refresh = () => Promise.all([reloadChecks(), reload()]);
-  if (!checks.length) return <NoCheckYet title="ตรวจ PPE พนักงาน" then="รายชื่อทีมจะขึ้นที่นี่ให้ตรวจ PPE" goVehicle={goVehicle} onRefresh={refresh} />;
+  if (!checks.length) return <NoCheckYet title="ตรวจ PPE พนักงาน" then="" goVehicle={goVehicle} onRefresh={refresh} />;
 
   const saved = crew.filter((c) => records.some((r) => r.employee_id === c.id && r.plate === check?.plate));
   if (check && saved.length && editing !== check.id) {
@@ -120,7 +120,6 @@ export function PpePage({ goVehicle, goTime }: { goVehicle?: () => void; goTime?
           <ReadOnlyField label="ผู้ตรวจ D-Man" value={check ? nameOf(check.dman_id) : '–'} />
         </div>
       </div>
-      <p className="note">ทะเบียนรถและทีมงานมาจากการตรวจรถ ถ้าต้องการเปลี่ยน ให้แก้ที่แท็บตรวจรถ</p>
 
       <div className="mt">
         {crew.map((c) => (

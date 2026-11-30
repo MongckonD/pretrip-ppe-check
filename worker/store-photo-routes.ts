@@ -104,8 +104,8 @@ async function myCheckToday(env: Env, actor: Actor): Promise<TeamCheck | null> {
  * (box บันทึกก่อนออกงาน) and only until "จบงาน"
  */
 function requireWorking(w: Work, plate: string) {
-  if (!w.work_started_at) throw bad(`ยังไม่ได้เริ่มการทำงานของรถ ${plate} — กด "เริ่มการทำงาน" ที่หน้าบันทึกเวลาการทำงานก่อน`);
-  if (w.work_ended_at) throw conflict(`รถ ${plate} จบงานแล้ว — เพิ่มหรือแก้ไขร้านค้าไม่ได้`);
+  if (!w.work_started_at) throw bad(`ยังไม่ได้เริ่มการทำงานของรถ ${plate}`);
+  if (w.work_ended_at) throw conflict(`รถ ${plate} จบงานแล้ว`);
 }
 
 /** a store of this vehicle today whose timer is still running (other than exceptId): its number in the list */
@@ -121,15 +121,19 @@ async function runningStore(env: Env, date: string, vehicleId: string, exceptId 
 
 type StoreCtx = CheckOwner & Work & {
   id: string; photo_date: string; vehicle_id: string; plate: string; r2_key: string | null; started_at: string | null; ended_at: string | null;
+  cancelled_at: string | null;
 };
 const idOf = (v: string) => {
   if (!/^[0-9a-f-]{1,64}$/.test(v)) throw notFound('ไม่พบร้านนี้');
   return v;
 };
-/** one store with its team; `change` = staff changing it today (otherwise: reading, admins allowed) */
-async function storeCtx(env: Env, actor: Actor, id: string, change: boolean): Promise<StoreCtx> {
+/**
+ * one store with its team; `change` = staff changing it today (otherwise: reading, admins allowed).
+ * A cancelled store (ยกเลิกร้าน) cannot change until "กดผิด" clears the cancel (`allowCancelled` for the cancel routes).
+ */
+async function storeCtx(env: Env, actor: Actor, id: string, change: boolean, allowCancelled = false): Promise<StoreCtx> {
   const s = await env.DB.prepare(
-    `SELECT p.id, p.photo_date, p.vehicle_id, p.r2_key, p.started_at, p.ended_at, v.plate,
+    `SELECT p.id, p.photo_date, p.vehicle_id, p.r2_key, p.started_at, p.ended_at, p.cancelled_at, v.plate,
             vi.created_by, vi.dman_id, vi.helper1_id, vi.helper2_id, t.work_started_at, t.work_ended_at
        FROM store_photos p
        JOIN vehicles v ON v.id = p.vehicle_id
@@ -137,13 +141,14 @@ async function storeCtx(env: Env, actor: Actor, id: string, change: boolean): Pr
        LEFT JOIN trip_activities t ON t.activity_date = p.photo_date AND t.vehicle_id = p.vehicle_id
       WHERE p.id = ?1`,
   ).bind(idOf(id)).first<StoreCtx>();
-  if (!s) throw notFound('ไม่พบร้านนี้ (อาจถูกลบไปแล้ว) — กดรีเฟรช');
+  if (!s) throw notFound('ไม่พบร้านนี้');
   if (change) {
     requireStaff(actor);
     if (s.photo_date !== todayTH()) throw bad('แก้ไขได้เฉพาะร้านของวันนี้');
   }
   assertMyCheck(actor, s, s.plate); // admin, or the vehicle's team that day
   if (change) requireWorking(s, s.plate);
+  if (change && s.cancelled_at && !allowCancelled) throw conflict('ร้านนี้ยกเลิกแล้ว');
   return s;
 }
 
@@ -151,18 +156,22 @@ type Row = {
   id: string; taken_at: string; photo_replaced_at: string | null; started_at: string | null; ended_at: string | null;
   created_by: string | null; by_name: string | null; equipment: string | null; has_photo: number;
   store_type: string | null; cases: number | null;
+  cancelled_at: string | null; cancel_reason: string | null; cancel_note: string | null; cancelled_by_name: string | null;
 };
 function out(r: Row) {
   const eq = (r.equipment ? JSON.parse(r.equipment) : []) as { slot: Slot; taken_at: string; by: string | null }[];
   return {
     id: r.id, taken_at: r.taken_at, time: thaiTime(r.taken_at), by: r.by_name || r.created_by || '',
     has_photo: !!r.has_photo, store_type: r.store_type, cases: r.cases, photo_replaced_at: r.photo_replaced_at, started_at: r.started_at, ended_at: r.ended_at,
+    cancel: r.cancelled_at ? { at: r.cancelled_at, time: thaiTime(r.cancelled_at), reason: r.cancel_reason ?? 'other', note: r.cancel_note ?? '', by: r.cancelled_by_name ?? '' } : null,
     equipment: Object.fromEntries(eq.map((e) => [e.slot, { taken_at: e.taken_at, time: thaiTime(e.taken_at), by: e.by ?? '' }])),
   };
 }
 const ROW_SQL = `
   SELECT p.id, p.taken_at, p.photo_replaced_at, p.started_at, p.ended_at, p.created_by, p.r2_key IS NOT NULL AS has_photo,
-         p.store_type, p.cases,
+         p.store_type, p.cases, p.cancelled_at, p.cancel_reason, p.cancel_note,
+         (SELECT coalesce(nullif(u3.display_name, ''), e3.name, p.cancelled_by) FROM users u3 LEFT JOIN employees e3 ON e3.id = u3.employee_id
+           WHERE u3.id = p.cancelled_by) AS cancelled_by_name,
          coalesce(nullif(u.display_name, ''), e.name) AS by_name,
          (SELECT json_group_array(json_object('slot', q.slot, 'taken_at', q.taken_at,
                    'by', (SELECT coalesce(nullif(u2.display_name, ''), e2.name, q.created_by)
@@ -190,11 +199,11 @@ export async function addStorePhoto({ env, actor, req }: Ctx) {
   requireFeature(env);
   requireStaff(actor);
   const c = await myCheckToday(env, actor);
-  if (!c) throw bad('ยังไม่มีการตรวจรถของทีมคุณวันนี้ — ตรวจรถก่อน แล้วจึงเพิ่มร้านค้าได้');
+  if (!c) throw bad('ยังไม่มีการตรวจรถของทีมคุณวันนี้');
   requireWorking(c, c.plate);
   // one store at a time (old store-timer rule): stop the timer of the store before going to the next one
   const open = await runningStore(env, todayTH(), c.vehicle_id);
-  if (open) throw conflict(`ยังจับเวลาในร้านที่ ${open} อยู่ — หยุดจับเวลาร้านนั้นก่อน จึงจะเพิ่มร้านถัดไปได้`);
+  if (open) throw conflict(`ยังจับเวลาร้านที่ ${open} อยู่`);
   const { bytes, type } = await readImage(req);
   const takenAt = new Date().toISOString();
   const { day, key } = makeKey(c.plate, 'store', type, takenAt);
@@ -248,7 +257,7 @@ export async function replaceStorePhoto({ env, actor, params, req }: Ctx) {
 export async function deleteStoreFrontPhoto({ env, actor, params }: Ctx) {
   requireFeature(env);
   const s = await storeCtx(env, actor, params[0], true);
-  if (!s.r2_key) throw notFound('รูปหน้าร้านถูกลบไปแล้ว — กดรีเฟรช');
+  if (!s.r2_key) throw notFound('รูปหน้าร้านถูกลบไปแล้ว');
   await env.DB.batch([
     env.DB.prepare(`UPDATE store_photos SET r2_key = NULL, content_type = NULL, size_bytes = NULL WHERE id = ?1`).bind(s.id),
     audit(env, actor, 'update', 'store_photos', s.id, { photo: 'deleted' }),
@@ -287,7 +296,7 @@ async function timer(ctx: Ctx, action: 'start' | 'end' | 'resume') {
   const s = await storeCtx(env, actor, params[0], true);
   if (action !== 'end') {
     const open = await runningStore(env, s.photo_date, s.vehicle_id, s.id);
-    if (open) throw conflict(`ยังจับเวลาในร้านที่ ${open} อยู่ — หยุดจับเวลาร้านนั้นก่อน`);
+    if (open) throw conflict(`ยังจับเวลาร้านที่ ${open} อยู่`);
   }
   if (action === 'start') {
     if (s.started_at) throw conflict('ร้านนี้เริ่มจับเวลาไปแล้ว');
@@ -348,7 +357,7 @@ export async function deleteEquipmentPhoto({ env, actor, params }: Ctx) {
   const s = await storeCtx(env, actor, params[0], true);
   const old = await env.DB.prepare(`SELECT r2_key FROM store_equipment_photos WHERE store_photo_id = ?1 AND slot = ?2`)
     .bind(s.id, slot).first<{ r2_key: string }>();
-  if (!old) throw notFound('รูปนี้ถูกลบไปแล้ว — กดรีเฟรช');
+  if (!old) throw notFound('รูปนี้ถูกลบไปแล้ว');
   await env.DB.batch([
     env.DB.prepare(`DELETE FROM store_equipment_photos WHERE store_photo_id = ?1 AND slot = ?2`).bind(s.id, slot),
     audit(env, actor, 'delete', 'store_equipment_photos', `${s.id}/${slot}`, { slot }),
@@ -430,4 +439,44 @@ export async function adminStoreLog({ env, actor, url }: Ctx) {
   }
   const list = [...days.values()].sort((a, b) => b.date.localeCompare(a.date) || a.plate.localeCompare(b.plate, 'th'));
   return json({ from, to, money, days: list });
+}
+
+/* ------------------------------------------------------------------------------------------------------------------
+ * "ยกเลิกร้าน" (migration 0034): the store stays, marked cancelled with a reason; "กดผิด" (uncancel) clears it.
+ *   POST /api/store-photos/:id/cancel   { reason: no_receiver | closed | refused | mistake | other, note? }
+ *   POST /api/store-photos/:id/uncancel
+ * Cancelling a store whose timer still runs stops the timer (so the next store can start).
+ * ---------------------------------------------------------------------------------------------------------------- */
+const CANCEL_REASONS = new Set(['no_receiver', 'closed', 'refused', 'mistake', 'other']);
+
+export async function cancelStore({ env, actor, params, req }: Ctx) {
+  requireFeature(env);
+  const s = await storeCtx(env, actor, params[0], true, true);
+  if (s.cancelled_at) throw conflict('ร้านนี้ยกเลิกไปแล้ว');
+  const b = await readJson(req);
+  const reason = String(b.reason ?? '');
+  if (!CANCEL_REASONS.has(reason)) throw bad('เลือกเหตุผลที่ยกเลิกร้าน');
+  const note = typeof b.note === 'string' ? b.note.trim().slice(0, 200) : '';
+  if (reason === 'other' && !note) throw bad('เลือก "อื่นๆ" ต้องพิมพ์เหตุผล');
+  const stop = s.started_at && !s.ended_at; // timer still running → stop it now
+  await env.DB.batch([
+    env.DB.prepare(
+      `UPDATE store_photos SET cancelled_at = ${NOW_SQL}, cancelled_by = ?2, cancel_reason = ?3, cancel_note = nullif(?4, ''),
+              ended_at = CASE WHEN ?5 = 1 THEN ${NOW_SQL} ELSE ended_at END
+        WHERE id = ?1 AND cancelled_at IS NULL`,
+    ).bind(s.id, actor.id, reason, note, stop ? 1 : 0),
+    audit(env, actor, 'update', 'store_photos', s.id, { cancel: reason, note: note || undefined, timer_stopped: stop || undefined }),
+  ]);
+  return json(await oneRow(env, s.id));
+}
+
+export async function uncancelStore({ env, actor, params }: Ctx) {
+  requireFeature(env);
+  const s = await storeCtx(env, actor, params[0], true, true);
+  if (!s.cancelled_at) throw conflict('ร้านนี้ไม่ได้ยกเลิก');
+  await env.DB.batch([
+    env.DB.prepare(`UPDATE store_photos SET cancelled_at = NULL, cancelled_by = NULL, cancel_reason = NULL, cancel_note = NULL WHERE id = ?1`).bind(s.id),
+    audit(env, actor, 'update', 'store_photos', s.id, { cancel: null }),
+  ]);
+  return json(await oneRow(env, s.id));
 }

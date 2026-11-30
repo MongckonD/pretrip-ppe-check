@@ -252,6 +252,10 @@ export const deleteEquipmentPhoto = async (id: string, slot: StoreEquipSlot) => 
 /** ประเภทร้าน + จำนวนลังที่ต้องส่ง */
 export const saveStoreInfo = async (id: string, info: { store_type: string | null; cases: number | null }) =>
   withUrls(await call<StoreRowIn>('PATCH', spBase(id), info));
+/** ยกเลิกร้าน with a reason (the store stays, marked cancelled) · "กดผิด" clears it */
+export const cancelStore = async (id: string, reason: string, note: string) =>
+  withUrls(await call<StoreRowIn>('POST', `${spBase(id)}/cancel`, { reason, note }));
+export const uncancelStore = async (id: string) => withUrls(await call<StoreRowIn>('POST', `${spBase(id)}/uncancel`));
 /** "ลบ" the store-front photo only: the store stays and a new front photo can be taken */
 export const deleteStoreFrontPhoto = async (id: string) => withUrls(await call<StoreRowIn>('DELETE', `${spBase(id)}/image`));
 

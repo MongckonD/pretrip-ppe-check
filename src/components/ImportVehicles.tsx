@@ -93,20 +93,20 @@ export function ImportVehicles() {
     <>
       <ol className="imp-steps">
         <li>
-          <b>ดาวน์โหลดไฟล์ตัวอย่าง</b> แล้วกรอกใน Excel (หรือใช้ไฟล์ที่ export จาก SAP ที่มีหัวคอลัมน์ตรงกัน)
+          <b>ดาวน์โหลดไฟล์ตัวอย่าง</b> แล้วกรอกใน Excel
           <div className="row mt-s"><button type="button" className="btn ghost sm" onClick={template}><span className="ii" aria-hidden><DownloadIcon /></span>ไฟล์ตัวอย่าง (.csv)</button></div>
           <details className="imp-help">
             <summary>คอลัมน์ในไฟล์</summary>
             <table className="imp-cols">
               <tbody>
-                <tr><th>{HEAD.plate} *</th><td>ถ้ามีในระบบแล้วจะอัปเดตคันเดิม (เทียบโดยไม่สนช่องว่าง - และ .) · รถที่เคยลบไปจะเปิดใช้งานคืนพร้อมประวัติเดิม</td></tr>
+                <tr><th>{HEAD.plate} *</th><td>มีอยู่แล้วจะอัปเดตคันเดิม</td></tr>
                 <tr><th>{HEAD.type}</th><td>เช่น 4 ล้อ, 6 ล้อ · เว้นว่าง = ใช้ประเภทเดิม</td></tr>
               </tbody>
             </table>
           </details>
         </li>
         <li>
-          <b>เลือกไฟล์</b> ระบบจะตรวจทุกแถวก่อน ยังไม่บันทึกอะไร
+          <b>เลือกไฟล์</b>
           <div className="row mt-s">
             <input ref={fileRef} type="file" accept=".xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
               className="imp-file" aria-label="เลือกไฟล์ทะเบียนรถ Excel หรือ CSV" disabled={step === 'checking' || step === 'importing'}

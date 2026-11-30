@@ -1444,3 +1444,19 @@ tr.sel td:first-child { box-shadow: inset 3px 0 0 var(--brand); }
 .slg-equip button:disabled { cursor: default; }
 .slg-equip small { position: absolute; left: 0; right: 0; bottom: 0; padding: 2px 4px; font-size: 11px; background: rgba(0, 0, 0, .55); color: #fff; text-align: center; }
 .slg-travel b { color: #1d4ed8; }
+
+/* บันทึกเวลาร้านค้า: ยกเลิกร้าน (cancel with a reason, migration 0034) */
+.sl-li.cancelled .sl-item { opacity: .6; }
+.sl-chip.cancel { background: var(--fail-bg); color: var(--fail); font-weight: 700; }
+.sl-cancelled { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px; border-radius: 10px; background: var(--fail-bg); color: var(--fail); }
+.sl-cancel-form { grid-column: 1 / -1; display: grid; gap: 10px; padding: 12px; border: 1px solid var(--fail); border-radius: 12px; background: #fff; }
+.sl-reasons { display: flex; flex-wrap: wrap; gap: 8px; }
+.sl-reason { padding: 8px 12px; border-radius: 999px; border: 1px solid var(--line); background: var(--soft); font: inherit; cursor: pointer; }
+.sl-reason.on { border-color: var(--fail); background: var(--fail-bg); color: var(--fail); font-weight: 700; }
+.sl-cancel-form textarea { width: 100%; }
+.sl-cancel-go { background: var(--fail); }
+
+/* admin ข้อมูลเวลาร้านค้า: cancelled store */
+.slg-store.cancelled { border-color: var(--fail); background: #FFF8F8; }
+.slg-store.cancelled .slg-front, .slg-store.cancelled .slg-equip { opacity: .55; }
+.slg-cancel { display: inline-block; padding: 2px 8px; border-radius: 999px; background: var(--fail-bg); color: var(--fail); font-weight: 700; font-size: 12px; }

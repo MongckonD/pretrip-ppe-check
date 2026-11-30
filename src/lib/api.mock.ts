@@ -7,7 +7,7 @@ import { failedDefects } from './api.cloudflare';
 import type {
   DeliveryAddIn, DeliveryBill, DeliveryImportResult, DeliveryImportStop, DeliveryRowIn, DeliveryStop, ListOpts, StoreVisitReportRow, StoreVisitSave, StoreVisitStatus,
   Defect, Employee, Master, PpeForm, PpeInspection, PpeResult, Vehicle, VehicleForm, VehicleInspection, VehResult, TripActivity,
-  StoreEquipPhoto, StoreEquipSlot, StorePhoto, StorePhotoDay, MoneyHandover, StoreLogDay, StoreLogReport,
+  StoreCancelReason, StoreEquipPhoto, StoreEquipSlot, StorePhoto, StorePhotoDay, MoneyHandover, StoreLogDay, StoreLogReport,
 } from './types';
 import { licenseStatus, type DriverLicense, type LicenseForm, type LicenseInfo, type LicenseRow } from './license';
 import { AREA_TYPES, CHECK_ITEMS, PHOTO_SLOTS, PPE_ITEMS, ROLES } from './seed';
@@ -353,6 +353,7 @@ type SpRow = {
   id: string; date: string; plate: string; taken_at: string; path: string | null;
   photo_replaced_at?: string | null; started_at?: string | null; ended_at?: string | null;
   store_type?: string | null; cases?: number | null;
+  cancel?: { at: string; reason: StoreCancelReason; note: string } | null;
   equipment?: Partial<Record<StoreEquipSlot, { taken_at: string; path: string }>>;
 };
 const spLoad = (): SpRow[] => { try { return JSON.parse(localStorage.getItem(SP_KEY) ?? '[]') as SpRow[]; } catch { return []; } };
@@ -389,6 +390,7 @@ async function spOut(r: SpRow): Promise<StorePhoto> {
   }
   return {
     id: r.id, taken_at: r.taken_at, time: spTime(r.taken_at), by: 'โหมดทดสอบ', url: r.path ? urls[r.path] ?? '' : '',
+    cancel: r.cancel ? { ...r.cancel, time: spTime(r.cancel.at), by: 'โหมดทดสอบ' } : null,
     store_type: r.store_type ?? null, cases: r.cases ?? null, photo_replaced_at: r.photo_replaced_at ?? null, started_at: r.started_at ?? null, ended_at: r.ended_at ?? null, equipment,
   };
 }
@@ -416,12 +418,13 @@ export async function adminStoreLog(from: string, to: string): Promise<StoreLogR
   return { from, to, money: true, days: [...days.values()].sort((a, b) => b.date.localeCompare(a.date) || a.plate.localeCompare(b.plate, 'th')) };
 }
 /** change one of today's stores (test mode) */
-async function spChange(id: string, fn: (r: SpRow) => Promise<void> | void): Promise<StorePhoto> {
+async function spChange(id: string, fn: (r: SpRow) => Promise<void> | void, allowCancelled = false): Promise<StorePhoto> {
   const rows = spLoad();
   const r = rows.find((x) => x.id === id);
   if (!r) throw new Error('ไม่พบร้านนี้ (อาจถูกลบไปแล้ว) — กดรีเฟรช');
   if (r.date !== today()) throw new Error('แก้ไขได้เฉพาะร้านของวันนี้');
   spRules(r.plate, rows, r.id, false);
+  if (r.cancel && !allowCancelled) throw new Error('ร้านนี้ยกเลิกแล้ว — กด "กดผิด" เพื่อกลับมาส่งร้านนี้ก่อน จึงจะแก้ไขได้');
   await fn(r);
   spSave(rows);
   return spOut(r);
@@ -454,6 +457,18 @@ export const saveStoreInfo = (id: string, info: { store_type: string | null; cas
   r.store_type = info.store_type || null;
   r.cases = info.cases;
 });
+/** ยกเลิกร้าน / กดผิด (test mode) */
+export const cancelStore = (id: string, reason: string, note: string) => spChange(id, (r) => {
+  if (r.cancel) throw new Error('ร้านนี้ยกเลิกไปแล้ว — กดรีเฟรช');
+  if (reason === 'other' && !note.trim()) throw new Error('เลือก "อื่นๆ" ต้องพิมพ์เหตุผล');
+  const now = new Date().toISOString();
+  if (r.started_at && !r.ended_at) r.ended_at = now;
+  r.cancel = { at: now, reason: reason as StoreCancelReason, note: note.trim().slice(0, 200) };
+}, true);
+export const uncancelStore = (id: string) => spChange(id, (r) => {
+  if (!r.cancel) throw new Error('ร้านนี้ไม่ได้ยกเลิก — กดรีเฟรช');
+  r.cancel = null;
+}, true);
 /** "ลบ" the store-front photo only (test mode) */
 export const deleteStoreFrontPhoto = (id: string) => spChange(id, async (r) => {
   if (!r.path) throw new Error('รูปหน้าร้านถูกลบไปแล้ว — กดรีเฟรช');

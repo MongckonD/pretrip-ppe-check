@@ -10,7 +10,7 @@ import { CalendarIcon, CameraIcon, HashIcon, LogoutIcon, UserIcon } from '../com
 import { useToast } from '../components/Toast';
 import { licensePhotoUrl, saveMyLicense } from '../lib/api';
 import {
-  LICENSE_WARN_DAYS, licenseStatus, statusText, thaiDate, type DriverLicense, type LicenseInfo,
+  licenseStatus, statusText, thaiDate, type DriverLicense, type LicenseInfo,
 } from '../lib/license';
 import type { ParsedLicense } from '../lib/licenseParse';
 import type { OcrStage, PreparedPhoto } from '../lib/licenseOcr';
@@ -124,10 +124,10 @@ export function LicenseCapture({ onSaved, submitLabel, onCancel }: {
         <input type="file" accept="image/*" capture="environment" disabled={!!ocr || busy}
           onChange={(e) => { onFile(e.target.files?.[0]); e.target.value = ''; }} />
       </label>
-      {!photo && <p className="note lic-hint">วางบัตรบนพื้นเรียบ ถ่ายด้านหน้าให้เต็มกรอบ แสงพอและไม่สะท้อน ระบบจะอ่านข้อมูลให้อัตโนมัติ</p>}
+      {!photo && <p className="note lic-hint">ถ่ายด้านหน้าบัตรให้เต็มกรอบ ไม่สะท้อนแสง</p>}
 
       <h3 className="lic-sub">ข้อมูลใบขับขี่</h3>
-      {found && Object.values(found).some(Boolean) && <p className="note">ตรวจสอบข้อมูลที่อ่านได้ให้ตรงกับใบขับขี่ แก้ได้ถ้าไม่ถูก</p>}
+      {found && Object.values(found).some(Boolean) && <p className="note">ตรวจข้อมูลให้ตรงกับใบขับขี่</p>}
       <div className="lic-fields">
         <IconField icon={UserIcon} label="ชื่อ-นามสกุล" auto={auto('fullName')}>
           <input value={f.full_name} autoComplete="off" placeholder="กรอกชื่อ-นามสกุล"
@@ -229,10 +229,6 @@ export function LicensePage({ info, onSaved }: { info: LicenseInfo | null | unde
       </section>
       <section className="panel">
         <h2>เกี่ยวกับการแจ้งเตือน</h2>
-        <p className="note">
-          ระบบจะแจ้งเตือนบนทุกหน้าเมื่อใบขับขี่เหลืออายุไม่เกิน {info?.warn_days ?? LICENSE_WARN_DAYS} วัน หรือหมดอายุแล้ว
-          เมื่อต่ออายุแล้วให้ถ่ายรูปใบใหม่ส่งที่หน้านี้ ข้อมูลใบเก่าจะถูกแทนที่และรูปเก่าจะถูกลบ
-        </p>
       </section>
     </div>
   );

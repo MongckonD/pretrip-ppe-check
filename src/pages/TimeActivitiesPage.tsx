@@ -100,7 +100,7 @@ export function TimeActivitiesPage({ sub, goVehicle }: { sub: 'work' | 'store'; 
   if (checks === null) return <div className="empty">กำลังโหลด…</div>;
   // "รีเฟรช": a teammate may have started / ended the work, or checked the vehicle, on another phone
   const refresh = () => Promise.all([reloadChecks(), reload()]);
-  if (!checks.length) return <NoCheckYet title="บันทึกก่อนออกงาน" then="ทะเบียนรถและ D-Man จะขึ้นที่นี่ให้เริ่มการทำงาน" goVehicle={goVehicle} onRefresh={refresh} />;
+  if (!checks.length) return <NoCheckYet title="บันทึกก่อนออกงาน" then="" goVehicle={goVehicle} onRefresh={refresh} />;
 
   return (
     <>

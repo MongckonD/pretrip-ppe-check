@@ -142,7 +142,7 @@ export function VehicleStatusPage() {
     void run(c.id, () => setVehicleApproval(c.id, true), `อนุมัติรถ ${c.plate} แล้ว`);
   }
   const reject = (c: VehicleInspection, reason: string) =>
-    run(c.id, () => setVehicleRejection(c.id, reason), `ไม่อนุมัติรถ ${c.plate} แล้ว — พนักงานจะเห็นเหตุผล`);
+    run(c.id, () => setVehicleRejection(c.id, reason), `ไม่อนุมัติรถ ${c.plate} แล้ว`);
   const unreject = (c: VehicleInspection) =>
     void run(c.id, () => setVehicleRejection(c.id, null), `ยกเลิกไม่อนุมัติรถ ${c.plate} แล้ว (กลับเป็นรออนุมัติ)`);
 
@@ -204,7 +204,7 @@ export function VehicleStatusPage() {
               ))}
             </div>
             <ConfirmButton className="btn sm" disabled={!cleanPending.length || !!busy} onConfirm={() => void approveAllClean()}
-              title={`อนุมัติเฉพาะรถที่ตรวจครบทุกข้อและไม่มีข้อไม่ผ่าน: ${cleanPending.map((r) => r.plate).join(', ')}`}
+              title={`อนุมัติ: ${cleanPending.map((r) => r.plate).join(', ')}`}
               confirmText={`แตะอีกครั้ง: อนุมัติ ${cleanPending.length} คัน — ${FINAL_NOTE}`}>อนุมัติทุกคันที่ผ่าน ({cleanPending.length})</ConfirmButton>
           </div>
         )}
@@ -401,7 +401,7 @@ function DetailDialog({ c, ppe, busy, onClose, onApprove, onReject, onUnreject }
           {carPhotos.length ? (
             <div className="vs-photo-grid">
               {carPhotos.map((x) => (
-                <button key={x.key} type="button" className="vs-photo" onClick={() => open(x.key)} title={`${x.caption} — กดเพื่อดูรูปใหญ่`}>
+                <button key={x.key} type="button" className="vs-photo" onClick={() => open(x.key)} title={x.caption}>
                   {urls[x.key] ? <img src={urls[x.key]} alt={x.caption} /> : <span className="note">…</span>}
                   <span>{x.caption.replace('รูปรถ: ', '')}</span>
                 </button>

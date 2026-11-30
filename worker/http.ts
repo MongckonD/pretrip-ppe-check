@@ -51,7 +51,7 @@ export function mapDbError(e: unknown): HttpError | null {
   const msg = String((e as { message?: string })?.message ?? e) + ' ' + String((e as { cause?: { message?: string } })?.cause?.message ?? '');
   if (msg.includes('APPROVAL_FINAL:')) return conflict('อนุมัติแล้ว ยกเลิกหรือแก้ไขการอนุมัติไม่ได้');
   if (msg.includes('REJECT_STATE:')) return bad('ไม่อนุมัติต้องมีเหตุผล และอนุมัติพร้อมกันไม่ได้');
-  if (msg.includes('LOCKED:')) return conflict('รายการนี้หัวหน้าอนุมัติแล้ว แก้ไขหรือลบไม่ได้ (ต้องยกเลิกอนุมัติก่อน)');
+  if (msg.includes('LOCKED:')) return conflict('รายการนี้หัวหน้าอนุมัติแล้ว แก้ไขหรือลบไม่ได้');
   if (msg.includes('TRIP_VEHICLE_MISMATCH')) return conflict('บันทึกก่อนออกงานที่ผูกกับใบตรวจรถต้องเป็นวันและรถเดียวกัน');
   if (msg.includes('UNIQUE constraint failed: trip_activities')) return conflict('รถคันนี้มีบันทึกก่อนออกงานของวันนี้แล้ว');
   if (msg.includes('PPE_VEHICLE_MISMATCH')) return conflict('ใบ PPE ที่ผูกกับใบตรวจรถต้องเป็นวันและรถเดียวกัน');
@@ -62,11 +62,11 @@ export function mapDbError(e: unknown): HttpError | null {
   if (msg.includes('delivery_plan.plan_date') || msg.includes('delivery_plan_day_store_uq')) return conflict('ร้านนี้อยู่ในแผนส่งของวันนี้แล้ว (ร้านเดียวกันส่งได้คันเดียว) — โหลดรายการใหม่แล้วลองอีกครั้ง');
   if (msg.includes('UNIQUE constraint failed: vehicles')) return conflict('ทะเบียนนี้มีอยู่แล้ว');
   if (msg.includes('UNIQUE constraint failed: employees.emp_code')) return conflict('รหัสพนักงานนี้ใช้กับพนักงานคนอื่นแล้ว');
-  if (msg.includes('UNIQUE constraint failed: users.employee_id')) return conflict('พนักงานคนนี้ผูกกับบัญชีอื่นอยู่แล้ว — พนักงาน 1 คนมีได้บัญชีเดียว');
+  if (msg.includes('UNIQUE constraint failed: users.employee_id')) return conflict('พนักงานคนนี้ผูกกับบัญชีอื่นอยู่แล้ว');
   if (msg.includes('UNIQUE constraint failed: users.id')) return conflict('มีชื่อผู้ใช้นี้อยู่แล้ว');
-  if (msg.includes('UNIQUE constraint failed: driver_licenses.license_no')) return conflict('เลขที่ใบขับขี่นี้ถูกใช้กับบัญชีอื่นแล้ว — ติดต่อผู้ดูแลระบบ');
+  if (msg.includes('UNIQUE constraint failed: driver_licenses.license_no')) return conflict('เลขที่ใบขับขี่นี้ถูกใช้กับบัญชีอื่นแล้ว');
   if (msg.includes('MILEAGE_REQUIRED:')) return bad('กรอกเลขไมล์ก่อนส่ง');
-  if (msg.includes('ONE_VEHICLE_A_DAY:')) return conflict('วันนี้คุณตรวจรถคันอื่นไปแล้ว — ตรวจรถได้วันละ 1 คัน');
+  if (msg.includes('ONE_VEHICLE_A_DAY:')) return conflict('วันนี้คุณตรวจรถคันอื่นไปแล้ว · ตรวจรถได้วันละ 1 คัน');
   if (msg.includes('STORE_OPEN:')) return conflict('ยังมีร้านที่กำลังส่ง / ยังไม่บันทึก — จบร้านนั้นและบันทึกก่อน จึงจะจบงานได้');
   if (msg.includes('WORK_ENDED:')) return conflict('รถคันนี้จบงานแล้ว — จับเวลาร้านค้าหรือเปลี่ยนสถานะร้านไม่ได้');
   if (msg.includes('STORE_VISIT_FINAL:')) return conflict('ส่งสำเร็จแล้ว — แก้ไขไม่ได้');

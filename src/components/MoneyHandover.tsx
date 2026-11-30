@@ -47,7 +47,7 @@ export function MoneyHandover({ trip }: { trip: TripActivity | undefined }) {
     try {
       await undoMoneyHandover(tripId);
       setMoney(null);
-      toast('ยกเลิกเวลาส่งมอบเงินแล้ว — กดบันทึกใหม่ได้');
+      toast('ยกเลิกเวลาส่งมอบเงินแล้ว');
     } catch (e) {
       toast('ยกเลิกไม่สำเร็จ: ' + errMsg(e));
       void reload();
@@ -61,7 +61,7 @@ export function MoneyHandover({ trip }: { trip: TripActivity | undefined }) {
       <h2>ส่งมอบเงินที่สาขา</h2>
       {!trip ? (
         <>
-          <p className="note flush-note">ยังไม่ได้เริ่มการทำงาน — กด "เริ่มการทำงาน" ในกล่องแรกก่อน จึงจะบันทึกเวลาส่งมอบเงินได้</p>
+          <p className="note flush-note">ยังไม่ได้เริ่มการทำงาน</p>
           <button type="button" className="btn work-btn money-btn" disabled>บันทึกเวลาส่งมอบเงิน</button>
         </>
       ) : money === undefined ? (
@@ -80,7 +80,6 @@ export function MoneyHandover({ trip }: { trip: TripActivity | undefined }) {
         </>
       ) : (
         <>
-          <p className="note flush-note">กดตอนส่งมอบเงินที่สาขา ระบบบันทึกเวลาขณะนั้นให้เลย (เวลาจากเซิร์ฟเวอร์)</p>
           <button type="button" className="btn work-btn money-btn" disabled={busy || !isToday} onClick={() => void stamp()}>
             {busy ? 'กำลังบันทึก…' : 'บันทึกเวลาส่งมอบเงิน'}
           </button>
