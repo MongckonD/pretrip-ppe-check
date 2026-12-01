@@ -122,6 +122,9 @@ const ROUTES: Route[] = [
   { m: 'GET', re: /^\/api\/trip-activities\/([^/]+)\/money$/, h: money.getMoneyHandover },
   { m: 'POST', re: /^\/api\/trip-activities\/([^/]+)\/money$/, h: money.stampMoneyHandover },
   { m: 'DELETE', re: /^\/api\/trip-activities\/([^/]+)\/money$/, h: money.undoMoneyHandover },
+  { m: 'GET', re: /^\/api\/trip-activities\/([^/]+)\/arrive$/, h: money.getBranchArrival },
+  { m: 'POST', re: /^\/api\/trip-activities\/([^/]+)\/arrive$/, h: money.stampBranchArrival },
+  { m: 'DELETE', re: /^\/api\/trip-activities\/([^/]+)\/arrive$/, h: money.undoBranchArrival },
 
   { m: 'POST', re: /^\/api\/photos$/, h: r.uploadPhoto },
   { m: 'POST', re: /^\/api\/photos\/delete$/, h: r.deletePhotos },

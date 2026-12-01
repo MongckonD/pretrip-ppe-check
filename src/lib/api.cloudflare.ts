@@ -6,7 +6,7 @@
 import type { LicenseForm, LicenseInfo, LicenseRow } from './license';
 import type {
   DeliveryAddIn, DeliveryImportResult, DeliveryRowIn, DeliveryStop, StoreVisitReportRow, StoreVisitSave, Employee, ListOpts, Master, PpeForm, PpeInspection, TripActivity, Vehicle, VehicleForm, VehicleInspection,
-  StoreEquipPhoto, StoreEquipSlot, StorePhoto, StorePhotoDay, MoneyHandover, StoreLogDay, StoreLogReport,
+  StoreEquipPhoto, StoreEquipSlot, StorePhoto, StorePhotoDay, MoneyHandover, BranchArrival, StoreLogDay, StoreLogReport,
 } from './types';
 
 /** admin = ทุกอย่าง · user = พนักงาน */
@@ -225,6 +225,10 @@ const moneyPath = (tripId: string) => `/api/trip-activities/${encodeURIComponent
 export const getMoneyHandover = async (tripId: string) => (await call<{ money: MoneyHandover | null }>('GET', moneyPath(tripId))).money;
 export const stampMoneyHandover = async (tripId: string) => (await call<{ money: MoneyHandover | null }>('POST', moneyPath(tripId))).money;
 export const undoMoneyHandover = async (tripId: string) => { await call('DELETE', moneyPath(tripId)); };
+const arrivePath = (tripId: string) => `/api/trip-activities/${encodeURIComponent(tripId)}/arrive`;
+export const getBranchArrival = async (tripId: string) => (await call<{ arrive: BranchArrival | null }>('GET', arrivePath(tripId))).arrive;
+export const stampBranchArrival = async (tripId: string) => (await call<{ arrive: BranchArrival | null }>('POST', arrivePath(tripId))).arrive;
+export const undoBranchArrival = async (tripId: string) => { await call('DELETE', arrivePath(tripId)); };
 
 /* ---------- บันทึกเวลาร้านค้า (store-front photos of the team) ---------- */
 /** the server's store row (no picture addresses yet) */
@@ -273,7 +277,7 @@ export const listPpeInspections = (opts: ListOpts) =>
 export async function savePpeInspections(f: PpeForm) {
   const rows = Object.fromEntries(Object.entries(f.rows).filter(([, v]) => Object.keys(v).length));
   const r = await call<{ count: number }>('POST', '/api/ppe-inspections', {
-    date: f.date, plate: f.plate.trim(), inspector: f.inspector, rows,
+    date: f.date, plate: f.plate.trim(), inspector: f.inspector, rows, photo: f.photo || undefined,
   });
   return r.count;
 }

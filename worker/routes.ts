@@ -317,8 +317,13 @@ function vehOut(r: Row) {
     line_photo_sent: r.line_photo_sent, source: r.source,
     approved_by: r.approved_by, approved_at: r.approved_at,
     created_by: r.created_by, updated_by: r.updated_by, created_at: r.created_at, updated_at: r.updated_at,
+    created_by_name: r.created_by_name ?? null, updated_by_name: r.updated_by_name ?? null,
   };
 }
+
+/** display name of the staff account whose id is in column `col`; admin accounts (approve, save for a team) give NULL */
+const userNameSql = (col: string) =>
+  `(SELECT coalesce(nullif(u.display_name, ''), e.name, u.id) FROM users u LEFT JOIN employees e ON e.id = u.employee_id WHERE u.id = ${col} AND u.role <> 'admin')`;
 
 /**
  * Vehicle checks for a day / month / range, with the same fields as v_vehicle_inspection_summary.
@@ -331,7 +336,8 @@ export async function listVehicleInspections({ env, url }: Ctx) {
     `SELECT vi.id, vi.inspect_date, vi.month, vi.inspect_time, vi.vehicle_id, v.plate, v.type AS vehicle_type, vi.mileage,
             vi.dman_id, vi.helper1_id, vi.helper2_id, vi.declared_result, vi.line_photo_sent, vi.note, vi.source,
             vi.approved_by, vi.approved_at, vi.created_by, vi.updated_by, vi.created_at, vi.updated_at,
-            vi.rejected_at, vi.rejected_by, vi.reject_reason
+            vi.rejected_at, vi.rejected_by, vi.reject_reason,
+            ${userNameSql('vi.created_by')} AS created_by_name, ${userNameSql('vi.updated_by')} AS updated_by_name
      FROM vehicle_inspections vi
      JOIN vehicles v  ON v.id = vi.vehicle_id
      JOIN employees d ON d.id = vi.dman_id
@@ -407,6 +413,10 @@ export async function saveVehicleInspection({ env, actor, req, exec }: Ctx) {
   if (!h1 && h2) { h1 = h2; h2 = null; } // Helper 2 alone becomes Helper 1
   const crew = [dman, h1, h2].filter((x): x is string => !!x);
   if (new Set(crew).size !== crew.length) throw bad('D-Man และ Helper ต้องเป็นคนละคนกัน');
+  // staff save only a check of their own team (D-Man or helper); an admin may save for any team
+  if (actor.role !== 'admin' && !(actor.employee_id && crew.includes(actor.employee_id))) {
+    throw forbidden('คุณต้องเป็น D-Man หรือ Helper ของรถคันนี้');
+  }
   // เลขไมล์ต้องกรอกทุกครั้ง (the database refuses an empty one too, migration 0026)
   const mileage = optMileage(b.mileage);
   if (mileage === null) throw bad('กรอกเลขไมล์ก่อนส่ง');
@@ -503,6 +513,16 @@ export async function saveVehicleInspection({ env, actor, req, exec }: Ctx) {
     isNew = !cur;
     id = cur?.id ?? crypto.randomUUID();
   }
+  // one team a day: nobody in this crew may already be in another vehicle's check that day (admin included)
+  const busy = await env.DB.prepare(
+    `SELECT e.name, v.plate FROM vehicle_inspections vi
+       JOIN vehicles v ON v.id = vi.vehicle_id
+       JOIN employees e ON e.id IN (vi.dman_id, vi.helper1_id, vi.helper2_id)
+      WHERE vi.inspect_date = ?1 AND vi.vehicle_id <> ?2 AND vi.id <> ?3
+        AND e.id IN (SELECT value FROM json_each(?4))
+      LIMIT 1`,
+  ).bind(date, vehicle.id, id, JSON.stringify(crew)).first<{ name: string; plate: string }>();
+  if (busy) throw conflict(`${busy.name} อยู่ในทีมรถ ${busy.plate} วันนี้แล้ว`);
   const { results: old } = await env.DB.prepare(INSPECTION_PHOTO_KEYS_SQL).bind(id).all<{ k: string }>();
   const oldKeys = old.map((r) => r.k);
 
@@ -620,6 +640,7 @@ function ppeOut(r: Row) {
     have_count: r.have_count, missing_count: r.missing_count, filled_count: r.filled_count, status: r.status,
     approved_by: r.approved_by, approved_at: r.approved_at,
     created_by: r.created_by, updated_by: r.updated_by, created_at: r.created_at, updated_at: r.updated_at,
+    team_photo: r.team_photo ?? null,
   };
 }
 
@@ -632,7 +653,8 @@ export async function listPpeInspections({ env, url }: Ctx) {
   const { results: rows } = await env.DB.prepare(
     `SELECT pi.id, pi.inspect_date, pi.month, pi.employee_id, pi.inspector_id, coalesce(v.plate, '') AS plate,
             pi.vehicle_inspection_id, pi.note, pi.approved_by, pi.approved_at,
-            pi.created_by, pi.updated_by, pi.created_at, pi.updated_at
+            pi.created_by, pi.updated_by, pi.created_at, pi.updated_at,
+            (SELECT tp.r2_key FROM ppe_team_photos tp WHERE tp.inspect_date = pi.inspect_date AND tp.vehicle_id = pi.vehicle_id) AS team_photo
      FROM ppe_inspections pi
      JOIN employees e     ON e.id = pi.employee_id
      JOIN employees i     ON i.id = pi.inspector_id
@@ -736,8 +758,24 @@ export async function savePpeInspections({ env, actor, req }: Ctx) {
     throw conflict(`PPE ของ ${locked.map((r) => r.employee_id).join(', ')} หัวหน้าอนุมัติแล้ว แก้ไขไม่ได้`);
   }
 
+  // team photo (migration 0035): required — a new upload (b.photo), or the one already saved for this vehicle today
+  const oldPhoto = await env.DB.prepare(`SELECT r2_key FROM ppe_team_photos WHERE inspect_date = ?1 AND vehicle_id = ?2`)
+    .bind(date, vehicle.id).first<{ r2_key: string }>();
+  let newPhoto: string | null = null;
+  if (b.photo !== undefined && b.photo !== null && b.photo !== '') {
+    const k = photoKey(String(b.photo));
+    if (!k.includes(`/${date}/`) || !k.includes('_ppe_')) throw bad('รูปทีมไม่ถูกต้อง ถ่ายใหม่');
+    if (!(await env.PHOTOS.head(k))) throw bad('ไม่พบรูปทีม ถ่ายใหม่');
+    if (k !== oldPhoto?.r2_key) newPhoto = k;
+  }
+  if (!newPhoto && !oldPhoto) throw bad('ถ่ายรูปทีมก่อนบันทึก PPE');
+
   const rowsJson = JSON.stringify(rows);
   await env.DB.batch([
+    ...(newPhoto ? [env.DB.prepare(
+      `INSERT INTO ppe_team_photos (inspect_date, vehicle_id, r2_key, taken_at, created_by) VALUES (?1, ?2, ?3, ${NOW_SQL}, ?4)
+       ON CONFLICT (inspect_date, vehicle_id) DO UPDATE SET r2_key = excluded.r2_key, taken_at = excluded.taken_at, created_by = excluded.created_by`,
+    ).bind(date, vehicleId, newPhoto, actor.id)] : []),
     env.DB.prepare(
       `INSERT INTO ppe_inspections
          (id, inspect_date, employee_id, inspector_id, vehicle_id, vehicle_inspection_id, created_by, updated_by)
@@ -761,8 +799,10 @@ export async function savePpeInspections({ env, actor, req }: Ctx) {
        JOIN ppe_inspections p ON p.inspect_date = ?1 AND p.employee_id = j.key
        JOIN json_each(j.value) r`,
     ).bind(date, rowsJson),
-    audit(env, actor, 'update', 'ppe_inspections', date, { date, inspector, plate: p, rows }),
+    audit(env, actor, 'update', 'ppe_inspections', date, { date, inspector, plate: p, rows, photo: newPhoto ?? undefined }),
   ]);
+  // a replaced team photo: remove the old file
+  if (newPhoto && oldPhoto) await env.PHOTOS.delete(oldPhoto.r2_key).catch(() => {});
   return json({ count: emps.length });
 }
 
@@ -822,7 +862,7 @@ export async function rejectVehicle({ env, actor, params, req }: Ctx) {
   if (cur.approved_at) throw conflict('อนุมัติแล้ว เปลี่ยนเป็นไม่อนุมัติไม่ได้');
   await env.DB.batch([
     env.DB.prepare(
-      `UPDATE vehicle_inspections SET rejected_at = ${NOW_SQL}, rejected_by = ?2, reject_reason = ?3, updated_by = ?2 WHERE id = ?1`,
+      `UPDATE vehicle_inspections SET rejected_at = ${NOW_SQL}, rejected_by = ?2, reject_reason = ?3 WHERE id = ?1`,
     ).bind(id, actor.id, reason),
     audit(env, actor, 'update', 'vehicle_inspections', id, { status: 'rejected', reason }),
   ]);
@@ -837,8 +877,8 @@ export async function unrejectVehicle({ env, actor, params }: Ctx) {
   if (!cur) throw notFound('ไม่พบบันทึกนี้');
   if (!cur.rejected_at) return json({ ok: true, rejected: false });
   await env.DB.batch([
-    env.DB.prepare(`UPDATE vehicle_inspections SET rejected_at = NULL, rejected_by = NULL, reject_reason = '', updated_by = ?2 WHERE id = ?1`)
-      .bind(id, actor.id),
+    env.DB.prepare(`UPDATE vehicle_inspections SET rejected_at = NULL, rejected_by = NULL, reject_reason = '' WHERE id = ?1`)
+      .bind(id),
     audit(env, actor, 'update', 'vehicle_inspections', id, { status: 'pending', undo: 'rejected' }),
   ]);
   return json({ ok: true, rejected: false });
@@ -914,7 +954,9 @@ export async function getPhoto({ env, params, req }: Ctx) {
 const USED_PHOTO_KEYS_SQL = `
   SELECT r2_key AS k FROM vehicle_inspection_photos WHERE r2_key IN (SELECT value FROM json_each(?1))
   UNION
-  SELECT photo_r2_key AS k FROM vehicle_inspection_results WHERE photo_r2_key IN (SELECT value FROM json_each(?1))`;
+  SELECT photo_r2_key AS k FROM vehicle_inspection_results WHERE photo_r2_key IN (SELECT value FROM json_each(?1))
+  UNION
+  SELECT r2_key AS k FROM ppe_team_photos WHERE r2_key IN (SELECT value FROM json_each(?1))`;
 
 /** Delete photos that are not used by any saved inspection (e.g. replaced before saving). */
 export async function deletePhotos({ env, actor, req }: Ctx) {

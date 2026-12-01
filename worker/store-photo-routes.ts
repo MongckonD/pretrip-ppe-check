@@ -379,13 +379,14 @@ export async function getEquipmentPhoto({ env, actor, params, req }: Ctx) {
 /* ------------------------------------------------------------------------------------------------------------------
  * Admin home → "ข้อมูลเวลาร้านค้า": every vehicle's work day in a date range (at most 31 days)
  *   GET /api/admin/store-log?from=YYYY-MM-DD&to=YYYY-MM-DD
- *   → { from, to, money, days: [{ date, plate, trip_id, dman, work_started_at, work_ended_at, money, stores: [store rows] }] }
+ *   → { from, to, money, days: [{ date, plate, trip_id, dman, work_started_at, work_ended_at, arrive, money, stores: [store rows] }] }
  * Two reads, both on an index: trip_activities (activity_date, vehicle_id) and store_photos (photo_date, vehicle_id, taken_at).
  * Photos open through the normal store photo links (admins may read them).
  * ---------------------------------------------------------------------------------------------------------------- */
 type TripDay = {
   id: string; activity_date: string; vehicle_id: string; plate: string; dman: string | null;
   work_started_at: string | null; work_ended_at: string | null; handed_at: string | null; money_by: string | null;
+  arrived_at: string | null; arrive_by: string | null;
 };
 
 export async function adminStoreLog({ env, actor, url }: Ctx) {
@@ -401,13 +402,18 @@ export async function adminStoreLog({ env, actor, url }: Ctx) {
   const [trips, stores] = await env.DB.batch([
     env.DB.prepare(
       `SELECT t.id, t.activity_date, t.vehicle_id, v.plate, coalesce(e.name, t.dman_id) AS dman, t.work_started_at, t.work_ended_at,
-              ${money ? `m.handed_at, coalesce(nullif(mu.display_name, ''), me.name, m.handed_by) AS money_by` : 'NULL AS handed_at, NULL AS money_by'}
+              ${money ? `m.handed_at, coalesce(nullif(mu.display_name, ''), me.name, m.handed_by) AS money_by,
+              a.arrived_at, coalesce(nullif(au.display_name, ''), ae.name, a.arrived_by) AS arrive_by`
+    : 'NULL AS handed_at, NULL AS money_by, NULL AS arrived_at, NULL AS arrive_by'}
          FROM trip_activities t
          JOIN vehicles v ON v.id = t.vehicle_id
          LEFT JOIN employees e ON e.id = t.dman_id
          ${money ? `LEFT JOIN trip_money_handovers m ON m.trip_activity_id = t.id
          LEFT JOIN users mu ON mu.id = m.handed_by
-         LEFT JOIN employees me ON me.id = mu.employee_id` : ''}
+         LEFT JOIN employees me ON me.id = mu.employee_id
+         LEFT JOIN trip_branch_arrivals a ON a.trip_activity_id = t.id
+         LEFT JOIN users au ON au.id = a.arrived_by
+         LEFT JOIN employees ae ON ae.id = au.employee_id` : ''}
         WHERE t.activity_date BETWEEN ?1 AND ?2`,
     ).bind(from, to),
     env.DB.prepare(
@@ -418,6 +424,7 @@ export async function adminStoreLog({ env, actor, url }: Ctx) {
   type Day = {
     date: string; plate: string; trip_id: string | null; dman: string;
     work_started_at: string | null; work_ended_at: string | null;
+    arrive: { arrived_at: string; time: string | null; by: string } | null;
     money: { handed_at: string; time: string | null; by: string } | null; stores: ReturnType<typeof out>[];
   };
   const days = new Map<string, Day>();
@@ -425,6 +432,7 @@ export async function adminStoreLog({ env, actor, url }: Ctx) {
     days.set(`${t.activity_date}|${t.vehicle_id}`, {
       date: t.activity_date, plate: t.plate, trip_id: t.id, dman: t.dman ?? '',
       work_started_at: t.work_started_at, work_ended_at: t.work_ended_at,
+      arrive: t.arrived_at ? { arrived_at: t.arrived_at, time: thaiTime(t.arrived_at), by: t.arrive_by ?? '' } : null,
       money: t.handed_at ? { handed_at: t.handed_at, time: thaiTime(t.handed_at), by: t.money_by ?? '' } : null, stores: [],
     });
   }
@@ -432,7 +440,7 @@ export async function adminStoreLog({ env, actor, url }: Ctx) {
     const k = `${r.photo_date}|${r.vehicle_id}`;
     let d = days.get(k);
     if (!d) {
-      d = { date: r.photo_date, plate: r.plate, trip_id: null, dman: '', work_started_at: null, work_ended_at: null, money: null, stores: [] };
+      d = { date: r.photo_date, plate: r.plate, trip_id: null, dman: '', work_started_at: null, work_ended_at: null, arrive: null, money: null, stores: [] };
       days.set(k, d);
     }
     d.stores.push(out(r));

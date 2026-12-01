@@ -21,7 +21,7 @@ export const {
   listDeliveryPlan, importDeliveryPlan, addDeliveryStop, removeDeliveryStop, clearDeliveryPlan,
   startStoreVisit, endStoreVisit, resumeStoreVisit, saveStoreVisit, failStoreVisit, deleteStoreVisit, devResetStoreVisits, listStoreVisitReport,
   listStorePhotos, addStorePhoto, replaceStorePhoto, storeTimer, putEquipmentPhoto, deleteEquipmentPhoto, deleteStoreFrontPhoto, saveStoreInfo, cancelStore, uncancelStore,
-  getMoneyHandover, stampMoneyHandover, undoMoneyHandover, adminStoreLog,
+  getMoneyHandover, stampMoneyHandover, undoMoneyHandover, getBranchArrival, stampBranchArrival, undoBranchArrival, adminStoreLog,
 } = api;
 
 export const resetDemo = mock.resetDemo;

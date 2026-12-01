@@ -16,13 +16,24 @@
  */
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createConnection } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const PORT = 8787;
 const BASE = `http://127.0.0.1:${PORT}`;
+
+// the local Worker drops idle keep-alive sockets while a slow `wrangler d1 execute` runs between requests;
+// fetch then fails at once with ECONNRESET before the request reaches the Worker, so send it again once
+const rawFetch = globalThis.fetch;
+globalThis.fetch = async (...args) => {
+  try { return await rawFetch(...args); }
+  catch (e) {
+    if (e?.cause?.code !== 'ECONNRESET') throw e;
+    return rawFetch(...args);
+  }
+};
 const DB = 'pretrip-ppe';
 const UA = 'zt-test'; // marks the test sessions
 const win = process.platform === 'win32';
@@ -68,7 +79,12 @@ function startWorker() {
   return new Promise((resolve, reject) => {
     worker = spawn(win ? 'npx.cmd' : 'npx', ['wrangler', 'dev', '--port', String(PORT), '--local-upstream', `127.0.0.1:${PORT}`, '--upstream-protocol', 'http'], { shell: win, stdio: ['ignore', 'pipe', 'pipe'] });
     const timer = setTimeout(() => reject(new Error('wrangler dev did not start within 90 s')), 90_000);
-    const onData = (d) => { if (String(d).includes('Ready on')) { clearTimeout(timer); resolve(); } };
+    // WORKER_LOG=<file>: keep the local Worker's output (for a crash during the tests)
+    const log = process.env.WORKER_LOG;
+    const onData = (d) => {
+      if (log) appendFileSync(log, String(d));
+      if (String(d).includes('Ready on')) { clearTimeout(timer); resolve(); }
+    };
     worker.stdout.on('data', onData);
     worker.stderr.on('data', onData);
     worker.on('exit', (code) => { clearTimeout(timer); reject(new Error(`wrangler dev exited (${code})`)); });
@@ -128,6 +144,15 @@ function prerequisites() {
 
 function cleanup() {
   const ids = created.checks.map(q).join(',');
+  // PPE saved by the team-photo tests (only when there was none before): rows, team photo row and its files
+  if (created.ppe) {
+    const keys = sql(`SELECT r2_key FROM ppe_team_photos WHERE inspect_date = ${q(TODAY)}`).map((x) => x.r2_key).concat(created.photos ?? []);
+    sql(`DELETE FROM ppe_inspection_results WHERE ppe_inspection_id IN (SELECT id FROM ppe_inspections WHERE inspect_date = ${q(TODAY)} AND employee_id = 'EMP01');
+         DELETE FROM ppe_inspections WHERE inspect_date = ${q(TODAY)} AND employee_id = 'EMP01';
+         DELETE FROM ppe_team_photos WHERE inspect_date = ${q(TODAY)};`);
+    for (const k of keys.filter(Boolean)) { try { wrangler(['r2', 'object', 'delete', `pretrip-inspection-photos/${k}`, '--local']); } catch { /* already gone */ } }
+    created.ppe = false; created.photos = [];
+  }
   // store photos made by the tests: the rows, then their files in the LOCAL R2
   // work records started by the store-photo tests (on a real test vehicle, not ZT-)
   if (created.trips.length) { sql(`DELETE FROM trip_activities WHERE id IN (${created.trips.map(q).join(',')})`); created.trips = []; }
@@ -415,8 +440,14 @@ const dbErr = (command) => { try { sql(command); return 'ok'; } catch (e) { retu
 
 async function vehicleCheckTests(staff) {
   section('vehicle check rules (mileage, every item, one vehicle a day)');
+  // the timer test put staff1 (EMP01) in ZT-T1's crew too; one team a day would refuse every fix of staff1's own check,
+  // so EMP01 leaves that crew for these tests and comes back at the end
+  const tcHelper = sql(`SELECT helper1_id FROM vehicle_inspections WHERE id = 'zt-timer-check'`)[0]?.helper1_id ?? null;
+  const tcOwner = sql(`SELECT created_by FROM vehicle_inspections WHERE id = 'zt-timer-check'`)[0]?.created_by ?? null;
+  sql(`UPDATE vehicle_inspections SET helper1_id = NULL, created_by = NULL WHERE id = 'zt-timer-check'`);
   sql(`INSERT INTO vehicles (id, plate, type, active) VALUES ('zt-veh-c1', 'ZT-C1', 'ทดสอบ', 1), ('zt-veh-c2', 'ZT-C2', 'ทดสอบ', 1);`);
-  const body = (plate, extra = {}) => ({ date: TODAY, time: '08:00', dman: 'EMP02', h1: '', h2: '', plate, mileage: '5000', note: '', results: allPass(), photos: {}, defects: {}, ...extra });
+  // staff1 is EMP01: as D-Man of the form, so the team rule lets the save through
+  const body = (plate, extra = {}) => ({ date: TODAY, time: '08:00', dman: 'EMP01', h1: '', h2: '', plate, mileage: '5000', note: '', results: allPass(), photos: {}, defects: {}, ...extra });
   let r = await staff('POST', '/api/vehicle-inspections', body('ZT-C1', { mileage: '' }));
   check('no mileage = cannot send', r.st === 400 && /เลขไมล์/.test(r.j?.error), r);
   const some = Object.fromEntries(ACTIVE_ITEMS.slice(0, 3).map((n) => [n, 1]));
@@ -440,13 +471,28 @@ async function vehicleCheckTests(staff) {
     check('… but a fix also needs the mileage', r.st === 400, r);
   }
   // the team rule: only who saved a check, its D-Man or helpers may change it
-  r = await staff('POST', '/api/vehicle-inspections', { ...body('80-5678'), id: 'zt-other-team', dman: 'EMP03' });
+  r = await staff('POST', '/api/vehicle-inspections', body('ZT-C1', { dman: 'EMP02' }));
+  check('staff not in the team (not D-Man or helper) cannot save (403)', r.st === 403 && /D-Man หรือ Helper/.test(r.j?.error), r);
+  r = await staff('POST', '/api/vehicle-inspections', { ...body('80-5678'), id: 'zt-other-team', dman: 'EMP03', h1: 'EMP01' });
   check("another team cannot edit a check by its id (403)", r.st === 403, r);
-  r = await staff('POST', '/api/vehicle-inspections', { ...body('80-5678'), dman: 'EMP03' });
+  r = await staff('POST', '/api/vehicle-inspections', { ...body('80-5678'), dman: 'EMP03', h1: 'EMP01' });
   check("another team cannot overwrite a vehicle already checked today (403)", r.st === 403, r);
-  const tc = sql(`SELECT dman_id FROM vehicle_inspections WHERE id = 'zt-timer-check'`)[0];
-  r = await staff('POST', '/api/vehicle-inspections', { ...body('ZT-T1'), id: 'zt-timer-check', dman: tc?.dman_id, h1: 'EMP01' });
-  check('a helper of the team can fix the check (saved by someone else)', r.st === 200, r);
+  if (mine) {
+    // one team a day: EMP03 is already in 80-5678's team today
+    r = await staff('POST', '/api/vehicle-inspections', { ...body(mine.plate, { mileage: '5002' }), id: mine.id, h1: 'EMP03' });
+    check("someone already in another vehicle's team today cannot be put in a second team (409)", r.st === 409 && /อยู่ในทีมรถ 80-5678 วันนี้แล้ว/.test(r.j?.error), r);
+    // a check saved by someone else (an admin here) can be fixed by its team; then บันทึกโดย / แก้ไขล่าสุดโดย
+    sql(`UPDATE vehicle_inspections SET created_by = 'super1', updated_by = 'super1' WHERE id = ${q(mine.id)}`);
+    r = await staff('POST', '/api/vehicle-inspections', { ...body(mine.plate, { mileage: '5002' }), id: mine.id });
+    check('the team can fix a check saved by someone else', r.st === 200, r);
+  }
+  r = await staff('GET', `/api/vehicle-inspections?date=${TODAY}`);
+  const tcRow = mine ? r.j?.find?.((x) => x.id === mine.id) : null;
+  if (mine) sql(`UPDATE vehicle_inspections SET created_by = 'staff1' WHERE id = ${q(mine.id)}`);
+  sql(`UPDATE vehicle_inspections SET helper1_id = ${tcHelper ? q(tcHelper) : 'NULL'}, created_by = ${tcOwner ? q(tcOwner) : 'NULL'} WHERE id = 'zt-timer-check'`);
+  const who = sql(`SELECT (SELECT coalesce(nullif(u.display_name, ''), e.name, u.id) FROM users u LEFT JOIN employees e ON e.id = u.employee_id WHERE u.id = 'staff1') b`)[0];
+  check('list shows who edited last; an admin account shows no name', tcRow?.created_by === 'super1' && tcRow?.updated_by === 'staff1'
+    && tcRow?.created_by_name === null && tcRow?.updated_by_name === who.b, tcRow && { c: tcRow.created_by_name, u: tcRow.updated_by_name, who });
   let e = dbErr(`INSERT INTO vehicle_inspections (id, inspect_date, vehicle_id, dman_id, created_by) VALUES ('zt-vc-nomile', ${q(TODAY)}, 'zt-veh-c2', 'EMP04', NULL)`);
   check('the database refuses a check without mileage (MILEAGE_REQUIRED)', e.includes('MILEAGE_REQUIRED'), e);
   e = dbErr(`INSERT INTO vehicle_inspections (id, inspect_date, vehicle_id, mileage, dman_id, created_by) VALUES ('zt-vc-two', ${q(TODAY)}, 'zt-veh-c2', 1, 'EMP04', 'super1')`);
@@ -694,6 +740,45 @@ async function storePhotoTests(admin, staffToken, otherToken) {
   }
 }
 
+/** รูปทีม PPE (migration 0035): a team photo is required to save PPE; replacing it removes the old file */
+async function ppePhotoTests(staffToken) {
+  section('PPE team photo (รูปทีม)');
+  const staff = api(staffToken);
+  const had = sql(`SELECT count(*) AS n FROM ppe_inspections WHERE inspect_date = ${q(TODAY)} AND employee_id = 'EMP01'`)[0]?.n;
+  const hadPhoto = sql(`SELECT r2_key FROM ppe_team_photos WHERE inspect_date = ${q(TODAY)} AND vehicle_id = (SELECT id FROM vehicles WHERE plate = '70 1234')`)[0];
+  if (had || hadPhoto) { check('PPE photo tests skipped (PPE already saved today in this database)', true); return; }
+  created.ppe = true;
+  const code = sql(`SELECT code FROM ppe_items WHERE active = 1 ORDER BY sort_order LIMIT 1`)[0]?.code;
+  const jpg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 16, 74, 70, 73, 70, 0, 1, 0xff, 0xd9]);
+  const up = async (slot) => {
+    const r = await fetch(`${BASE}/api/photos?date=${TODAY}&plate=${encodeURIComponent('70 1234')}&slot=${slot}`, {
+      method: 'POST', body: jpg, headers: { cookie: `__Host-pt_session=${staffToken}`, 'content-type': 'image/jpeg', origin: BASE, 'x-requested-with': 'pretrip' },
+    });
+    return (await r.json().catch(() => null))?.key;
+  };
+  const photo = (k) => fetch(`${BASE}/api/photos/${(k ?? '').split('/').map(encodeURIComponent).join('/')}`, { headers: { cookie: `__Host-pt_session=${staffToken}` } });
+  const body = (extra = {}) => ({ date: TODAY, plate: '70 1234', inspector: 'EMP01', rows: { EMP01: { [code]: 1 } }, ...extra });
+
+  let r = await staff('POST', '/api/ppe-inspections', body());
+  check('PPE cannot be saved without a team photo (400)', r.st === 400 && /รูปทีม/.test(r.j?.error ?? ''), r);
+  const wrong = await up('front');
+  created.photos = [...(created.photos ?? []), wrong];
+  r = await staff('POST', '/api/ppe-inspections', body({ photo: wrong }));
+  check('a vehicle photo is not accepted as the team photo (400)', r.st === 400, r);
+  const k1 = await up('ppe');
+  r = await staff('POST', '/api/ppe-inspections', body({ photo: k1 }));
+  check('PPE saved with a team photo', r.st === 200 && r.j?.count === 1, r);
+  r = await staff('GET', `/api/ppe-inspections?date=${TODAY}`);
+  check('the PPE row carries its team photo', r.j?.find?.((x) => x.employee_id === 'EMP01')?.team_photo === k1, r.j);
+  r = await staff('POST', '/api/ppe-inspections', body());
+  check('saving again without a new photo keeps the saved one', r.st === 200, r);
+  const k2 = await up('ppe');
+  r = await staff('POST', '/api/ppe-inspections', body({ photo: k2 }));
+  const gone = await photo(k1);
+  check('a new team photo replaces the old one (old file removed)', r.st === 200 && gone.status === 404
+    && sql(`SELECT r2_key FROM ppe_team_photos WHERE inspect_date = ${q(TODAY)}`)[0]?.r2_key === k2, { st: r.st, old: gone.status });
+}
+
 /** ส่งมอบเงินที่สาขา: one server-time stamp per work day, team only, "กดผิด" removes it (runs after the store tests ended the work) */
 async function moneyTests(admin, staffToken, otherToken) {
   section('money handover (ส่งมอบเงินที่สาขา)');
@@ -737,6 +822,35 @@ async function moneyTests(admin, staffToken, otherToken) {
   if (!created.trips.includes(trip.id)) sql(`DELETE FROM trip_money_handovers WHERE trip_activity_id = ${q(trip.id)}`);
 }
 
+/** ถึงสาขา (trip_branch_arrivals, migration 0036): same stamp rules as the money handover */
+async function arriveTests(admin, staffToken, otherToken) {
+  section('branch arrival (ถึงสาขา)');
+  const staff = api(staffToken), other = api(otherToken);
+  const trip = sql(`SELECT id FROM trip_activities WHERE activity_date = ${q(TODAY)} AND vehicle_id = (SELECT id FROM vehicles WHERE plate = '70 1234')`)[0];
+  if (!trip) { check('a work day exists for the arrival tests', false, 'no trip for 70 1234 today'); return; }
+  const path = `/api/trip-activities/${trip.id}/arrive`;
+  if (sql(`SELECT 1 AS x FROM trip_branch_arrivals WHERE trip_activity_id = ${q(trip.id)}`).length) { check('no arrival left from before (skipped: a real stamp exists today)', true); return; }
+  let r = await staff('GET', path);
+  check('no arrival yet → null', r.st === 200 && r.j?.arrive === null, r);
+  const t0 = Date.now();
+  r = await staff('POST', path);
+  check('arrival = server time now, with who pressed it', r.st === 200 && Math.abs(Date.parse(r.j?.arrive?.arrived_at) - t0) < 60_000 && /^\d{2}:\d{2}$/.test(r.j?.arrive?.time ?? '') && !!r.j?.arrive?.by, r);
+  r = await staff('POST', path);
+  check('a second press is refused (409)', r.st === 409 && /ถึงสาขาไปแล้ว/.test(r.j?.error ?? ''), r);
+  r = await other('POST', path);
+  check('another team cannot stamp the arrival (403)', r.st === 403, r);
+  r = await admin('GET', path);
+  check('admin can read the arrival', r.st === 200 && !!r.j?.arrive, r);
+  r = await admin('DELETE', path);
+  check('admin cannot remove the arrival (staff only)', r.st === 403, r);
+  r = await staff('DELETE', path);
+  check('"กดผิด" removes the arrival, audit kept', r.st === 200 && r.j?.arrive === null
+    && sql(`SELECT count(*) AS a FROM audit_log WHERE entity = 'trip_branch_arrivals' AND entity_id = ${q(trip.id)}`)[0]?.a >= 2, r);
+  r = await staff('POST', path);
+  check('the arrival can be pressed again', r.st === 200 && !!r.j?.arrive, r);
+  // kept for the store log test; removed there when the tests did not create this work day
+}
+
 /** admin home → ข้อมูลเวลาร้านค้า: GET /api/admin/store-log (runs after the store and money tests) */
 async function storeLogTests(admin, staff) {
   section('admin store log (ข้อมูลเวลาร้านค้า)');
@@ -759,6 +873,9 @@ async function storeLogTests(admin, staff) {
   check('a store carries its timer, type, cases and equipment photos', !!day && day.stores.every((s) => 'started_at' in s && 'store_type' in s && 'cases' in s && 'equipment' in s) && (!kept.length || !!st), st);
   const stamp = trip && sql(`SELECT handed_at FROM trip_money_handovers WHERE trip_activity_id = ${q(trip.id)}`)[0];
   check('the money stamp of that day is shown', !stamp || day?.money?.handed_at === stamp.handed_at, day?.money);
+  const arr = trip && sql(`SELECT arrived_at FROM trip_branch_arrivals WHERE trip_activity_id = ${q(trip.id)}`)[0];
+  check('the branch arrival of that day is shown', !!day && 'arrive' in day && (!arr || day.arrive?.arrived_at === arr.arrived_at), day?.arrive);
+  if (trip && !created.trips.includes(trip.id)) sql(`DELETE FROM trip_branch_arrivals WHERE trip_activity_id = ${q(trip.id)}`);
   r = await admin('GET', '/api/admin/store-log?from=2000-01-01&to=2000-01-31');
   check('a range with no work → empty list', r.st === 200 && Array.isArray(r.j?.days) && r.j.days.length === 0, r);
 }
@@ -875,8 +992,10 @@ async function main() {
   await timerTests(admin, staff, api(newSession('staff2')));
   await vehicleCheckTests(staff);
   await photoTests(staffToken);
+  await ppePhotoTests(staffToken);
   await storePhotoTests(admin, staffToken, newSession('staff2'));
   await moneyTests(admin, staffToken, newSession('staff2'));
+  await arriveTests(admin, staffToken, newSession('staff2'));
   await storeLogTests(admin, staff);
   await hiddenEmployeeTests(staff);
   await firstPasswordTests(admin);
@@ -887,6 +1006,6 @@ let crashed = null;
 try { await main(); } catch (e) { crashed = e; }
 try { cleanup(); } catch (e) { console.error('cleanup failed:', e.message); failed++; }
 stopWorker();
-if (crashed) { console.error(`\nERROR: ${crashed.message}`); process.exit(2); }
+if (crashed) { console.error(`\nERROR: ${crashed.message}${crashed.cause ? ` (${crashed.cause.code ?? ''} ${crashed.cause.message ?? crashed.cause})` : ''}\n${crashed.stack?.split('\n').slice(1, 4).join('\n') ?? ''}`); process.exit(2); }
 console.log(`\n${failed ? `${failed} FAILED, ${passed} passed` : `ALL PASSED (${passed})`} — local test data removed`);
 process.exit(failed ? 1 : 0);

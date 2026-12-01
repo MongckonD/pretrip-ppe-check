@@ -60,7 +60,11 @@ export interface VehicleInspection {
   reject_reason?: string;
   /** who saved it and when (real backend only) */
   created_by?: string | null;
+  updated_by?: string | null;
   updated_at?: string;
+  /** login names: who saved it first / who saved it last (real backend only) */
+  created_by_name?: string | null;
+  updated_by_name?: string | null;
 }
 
 /** Row of v_ppe_inspection_summary */
@@ -76,6 +80,8 @@ export interface PpeInspection {
   missing_count: number;
   filled_count: number;
   status: 'ครบ' | 'ไม่ครบ' | 'อุปกรณ์ไม่ครบ';
+  /** รูปทีม (migration 0035): photo path of the team's PPE photo that day, or null */
+  team_photo?: string | null;
 }
 
 export interface VehicleForm {
@@ -124,6 +130,8 @@ export interface PpeForm {
   plate: string;
   inspector: string;
   rows: Record<string, Record<string, PpeResult>>;
+  /** a newly taken team photo (path from uploadPhoto); empty = keep the one already saved today */
+  photo?: string;
 }
 
 /** which records to list: one day, one month, or a date range (from–to, inclusive) */
@@ -178,6 +186,8 @@ export interface DeliveryAddIn { date: string; plate: string; code: string; name
 
 /** ส่งมอบเงินที่สาขา: the time stamp of a work day (server time) */
 export interface MoneyHandover { handed_at: string; time: string; by: string }
+/** ถึงสาขา (migration 0036): time the team arrived at the branch */
+export interface BranchArrival { arrived_at: string; time: string; by: string }
 
 /** บันทึกเวลาร้านค้า: before / after photos of the equipment inside a store */
 export type StoreEquipSlot = 'fridge_before' | 'fridge_after' | 'rack_before' | 'rack_after';
@@ -217,6 +227,8 @@ export interface StoreLogDay {
   dman: string;
   work_started_at: string | null;
   work_ended_at: string | null;
+  /** ถึงสาขา (null = not pressed) */
+  arrive: BranchArrival | null;
   /** ส่งมอบเงินที่สาขา (null = not pressed) */
   money: MoneyHandover | null;
   stores: StorePhoto[];

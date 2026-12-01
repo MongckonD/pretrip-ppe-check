@@ -37,6 +37,8 @@ const mdy = (iso: string) => `${iso.slice(5, 7)}/${iso.slice(8, 10)}/${iso.slice
 const thTime = (iso?: string | null) => (iso ? new Date(iso).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit', hour12: false }) : '');
 const isoDay = (d: Date) => d.toLocaleDateString('sv-SE');
 const addDays = (iso: string, n: number) => { const d = new Date(iso + 'T00:00'); d.setDate(d.getDate() + n); return isoDay(d); };
+/** saved again by someone other than the first saver */
+const edited = (c: VehicleInspection) => !!c.updated_by && c.updated_by !== c.created_by && !!c.updated_by_name;
 const crewOf = (c: VehicleInspection) => [c.dman_id, c.helper1_id, c.helper2_id].filter((x): x is string => !!x);
 
 interface Row {
@@ -240,7 +242,7 @@ export function VehicleStatusPage() {
                 <thead>
                   <tr>
                     <th className="num">ลำดับ</th><th>ผลการตรวจ</th><th>สถานะอนุมัติ</th><th>รายละเอียด</th><th className="c">รูปภาพ</th>
-                    <th>ทะเบียนรถ</th><th>D-Man</th><th>ผู้ช่วย</th><th>PPE</th><th>วันที่ตรวจ</th><th>จัดการ</th>
+                    <th>ทะเบียนรถ</th><th>D-Man</th><th>ผู้ช่วย</th><th>บันทึกโดย</th><th>PPE</th><th>วันที่ตรวจ</th><th>จัดการ</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -261,6 +263,7 @@ export function VehicleStatusPage() {
                       <td><b>{r.plate}</b></td>
                       <td>{r.dman || '–'}</td>
                       <td>{r.helpers || '–'}</td>
+                      <td>{r.check?.created_by_name || '–'}{r.check && edited(r.check) && <div className="note">แก้ไข: {r.check.updated_by_name}</div>}</td>
                       <td>{r.check ? <span className={`pill ${r.ppeOk === r.ppeTotal ? 'p' : 'w'}`}>{r.ppeOk}/{r.ppeTotal}</span> : '–'}</td>
                       <td className="mono">{mdy(r.date)}{r.check?.inspect_time ? ` ${r.check.inspect_time.slice(0, 5)}` : ''}</td>
                       <td>
@@ -351,6 +354,8 @@ function DetailDialog({ c, ppe, busy, onClose, onApprove, onReject, onUnreject }
           <div><span className="ro-label">ทะเบียนรถ</span><b>{c.plate}</b></div>
           <div><span className="ro-label">วันที่ตรวจ</span><b className="mono">{mdy(c.inspect_date)} {(c.inspect_time ?? '').slice(0, 5)}</b></div>
           <div><span className="ro-label">เลขไมล์</span><b className="mono">{c.mileage == null ? '–' : c.mileage.toLocaleString('th-TH')}</b></div>
+          <div><span className="ro-label">บันทึกโดย</span><b>{c.created_by_name || '–'}</b></div>
+          {edited(c) && <div><span className="ro-label">แก้ไขล่าสุดโดย</span><b>{c.updated_by_name}</b></div>}
           <div><span className="ro-label">ผู้ช่วย</span><b>{crew.length > 1 ? crew.slice(1).map(nameOf).join(', ') : '–'}</b></div>
           <div><span className="ro-label">PPE ครบ</span><b>{ppeOk}/{crew.length}</b></div>
           <div><span className="ro-label">ตรวจแล้ว</span><b>{c.filled_count}/{checkItems.filter((i) => i.active).length} ข้อ</b></div>

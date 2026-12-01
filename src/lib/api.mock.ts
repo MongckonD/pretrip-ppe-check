@@ -7,7 +7,7 @@ import { failedDefects } from './api.cloudflare';
 import type {
   DeliveryAddIn, DeliveryBill, DeliveryImportResult, DeliveryImportStop, DeliveryRowIn, DeliveryStop, ListOpts, StoreVisitReportRow, StoreVisitSave, StoreVisitStatus,
   Defect, Employee, Master, PpeForm, PpeInspection, PpeResult, Vehicle, VehicleForm, VehicleInspection, VehResult, TripActivity,
-  StoreCancelReason, StoreEquipPhoto, StoreEquipSlot, StorePhoto, StorePhotoDay, MoneyHandover, StoreLogDay, StoreLogReport,
+  StoreCancelReason, StoreEquipPhoto, StoreEquipSlot, StorePhoto, StorePhotoDay, MoneyHandover, BranchArrival, StoreLogDay, StoreLogReport,
 } from './types';
 import { licenseStatus, type DriverLicense, type LicenseForm, type LicenseInfo, type LicenseRow } from './license';
 import { AREA_TYPES, CHECK_ITEMS, PHOTO_SLOTS, PPE_ITEMS, ROLES } from './seed';
@@ -346,6 +346,23 @@ export async function stampMoneyHandover(tripId: string) {
   return mhOut(m[tripId]);
 }
 export async function undoMoneyHandover(tripId: string) { const m = mhLoad(); delete m[tripId]; mhSave(m); }
+/* ---------- ถึงสาขา (test mode: localStorage) ---------- */
+const BA_KEY = 'pretrip-mock-arrive-v1';
+const baLoad = (): Record<string, string> => { try { return JSON.parse(localStorage.getItem(BA_KEY) ?? '{}') as Record<string, string>; } catch { return {}; } };
+const baSave = (m: Record<string, string>) => { try { localStorage.setItem(BA_KEY, JSON.stringify(m)); } catch { /* memory only */ } };
+const baOut = (iso?: string): BranchArrival | null => (iso ? { arrived_at: iso, time: new Date(Date.parse(iso) + 7 * 3_600_000).toISOString().slice(11, 16), by: 'โหมดทดสอบ' } : null);
+export async function getBranchArrival(tripId: string) { return baOut(baLoad()[tripId]); }
+export async function stampBranchArrival(tripId: string) {
+  const t = load().trips.find((x) => x.id === tripId);
+  if (!t) throw new Error('ไม่พบบันทึกการทำงานนี้');
+  if (t.activity_date !== today()) throw new Error('บันทึกได้เฉพาะงานของวันนี้');
+  const m = baLoad();
+  if (m[tripId]) throw new Error(`บันทึกเวลาถึงสาขาไปแล้วเมื่อ ${baOut(m[tripId])?.time} น.`);
+  m[tripId] = new Date().toISOString();
+  baSave(m);
+  return baOut(m[tripId]);
+}
+export async function undoBranchArrival(tripId: string) { const m = baLoad(); delete m[tripId]; baSave(m); }
 
 /* ---------- บันทึกเวลาร้านค้า (test mode: rows in localStorage, pictures in IndexedDB) ---------- */
 const SP_KEY = 'pretrip-mock-store-photos-v1';
@@ -401,18 +418,19 @@ export async function adminStoreLog(from: string, to: string): Promise<StoreLogR
   if ((Date.parse(to) - Date.parse(from)) / 86_400_000 > 30) throw new Error('เลือกช่วงวันที่ได้ไม่เกิน 31 วัน');
   const db = load();
   const mh = mhLoad();
+  const ba = baLoad();
   const emp = (id?: string | null) => db.employees.find((e) => e.id === id)?.name ?? id ?? '';
   const days = new Map<string, StoreLogDay>();
   for (const t of db.trips.filter((x) => x.activity_date >= from && x.activity_date <= to)) {
     const plate = db.vehicles.find((v) => v.id === t.vehicle_id)?.plate ?? '';
     days.set(`${t.activity_date}|${plate}`, {
       date: t.activity_date, plate, trip_id: t.id, dman: emp(t.dman_id),
-      work_started_at: t.work_started_at ?? null, work_ended_at: t.work_ended_at ?? null, money: mhOut(mh[t.id]), stores: [],
+      work_started_at: t.work_started_at ?? null, work_ended_at: t.work_ended_at ?? null, arrive: baOut(ba[t.id]), money: mhOut(mh[t.id]), stores: [],
     });
   }
   for (const r of spLoad().filter((x) => x.date >= from && x.date <= to).sort((a, b) => a.taken_at.localeCompare(b.taken_at))) {
     const k = `${r.date}|${r.plate}`;
-    if (!days.has(k)) days.set(k, { date: r.date, plate: r.plate, trip_id: null, dman: '', work_started_at: null, work_ended_at: null, money: null, stores: [] });
+    if (!days.has(k)) days.set(k, { date: r.date, plate: r.plate, trip_id: null, dman: '', work_started_at: null, work_ended_at: null, arrive: null, money: null, stores: [] });
     days.get(k)!.stores.push(await spOut(r));
   }
   return { from, to, money: true, days: [...days.values()].sort((a, b) => b.date.localeCompare(a.date) || a.plate.localeCompare(b.plate, 'th')) };
@@ -521,16 +539,24 @@ export async function signedUrls(paths: string[]) {
 }
 
 /* ---------- PPE ---------- */
+/** รูปทีม PPE (test mode): "date|plate" → photo path */
+const PPE_PHOTO_KEY = 'pretrip-mock-ppe-photo-v1';
+const ppePhotos = (): Record<string, string> => { try { return JSON.parse(localStorage.getItem(PPE_PHOTO_KEY) ?? '{}') as Record<string, string>; } catch { return {}; } };
 export async function listPpeInspections(opts: ListOpts) {
   await tick();
+  const photos = ppePhotos();
   return load().ppe
     .filter((r) => inRange(r.inspect_date, opts))
     .sort((a, b) => (a.inspect_date + a.employee_id).localeCompare(b.inspect_date + b.employee_id))
-    .map(ppeSummary);
+    .map((r) => ({ ...ppeSummary(r), team_photo: photos[`${r.inspect_date}|${r.plate}`] ?? null }));
 }
 
 export async function savePpeInspections(f: PpeForm) {
   await tick();
+  const photos = ppePhotos();
+  const pk = `${f.date}|${f.plate.trim()}`;
+  if (!f.photo && !photos[pk]) throw new Error('ถ่ายรูปทีมก่อนบันทึก PPE');
+  if (f.photo) { photos[pk] = f.photo; try { localStorage.setItem(PPE_PHOTO_KEY, JSON.stringify(photos)); } catch { /* memory only */ } }
   const db = load();
   let n = 0;
   for (const [emp, items] of Object.entries(f.rows)) {
