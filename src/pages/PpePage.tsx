@@ -16,6 +16,7 @@ import { Lightbox } from '../components/Lightbox';
 import type { PpeInspection, PpeItem, PpeResult } from '../lib/types';
 import { errMsg, today } from '../lib/utils';
 import { AlertIcon, CameraIcon, CheckCircleIcon } from '../components/Icons';
+import { FEATURES } from '../lib/features';
 
 const PPE_OPTS = [
   { v: 1 as PpeResult, label: 'มี', cls: 'p' as const },
@@ -106,13 +107,13 @@ export function PpePage({ goVehicle, goTime }: { goVehicle?: () => void; goTime?
     if (!check) return;
     const filled = crew.filter((c) => Object.keys(rows[c.id] ?? {}).length);
     if (!filled.length) return toast('ยังไม่ได้ตรวจ PPE ของใคร');
-    if (!newPhoto && !savedPhoto) return toast('ถ่ายรูปทีมก่อนบันทึก PPE');
+    if (FEATURES.ppePhoto && !newPhoto && !savedPhoto) return toast('ถ่ายรูปทีมก่อนบันทึก PPE');
     setSaving(true);
     try {
       const n = await savePpeInspections({
         date: today(), plate: check.plate, inspector: check.dman_id,
         rows: Object.fromEntries(filled.map((c) => [c.id, rows[c.id]])),
-        photo: newPhoto?.key,
+        photo: FEATURES.ppePhoto ? newPhoto?.key : undefined,
       });
       setNewPhoto(null);
       toast(`บันทึก PPE ${n} คนแล้ว`);
@@ -136,7 +137,7 @@ export function PpePage({ goVehicle, goTime }: { goVehicle?: () => void; goTime?
     return (
       <>
         {checks.length > 1 && <section className="panel"><CheckPicker checks={checks} selId={selId} onPick={setSelId} /></section>}
-        <PpeSummary plate={check.plate} dman={check.dman_id} crew={crew} items={items} photoUrl={savedUrl}
+        <PpeSummary plate={check.plate} dman={check.dman_id} crew={crew} items={items} photoUrl={FEATURES.ppePhoto ? savedUrl : ''}
           records={records.filter((r) => r.plate === check.plate)}
           onEdit={() => setEditing(check.id)} onTime={goTime} onRefresh={refresh} />
       </>
@@ -173,7 +174,7 @@ export function PpePage({ goVehicle, goTime }: { goVehicle?: () => void; goTime?
           </div>
         ))}
       </div>
-      <div className="ppe-photo mt">
+      {FEATURES.ppePhoto && <div className="ppe-photo mt">
         <b>ถ่ายรูปเพื่อยืนยันว่ามีการตรวจ PPE</b>
         <input ref={camRef} type="file" accept="image/*" capture="environment" hidden aria-label="ถ่ายรูปทีม"
           onChange={(e) => void onTeamPhoto(e.target.files?.[0])} />
@@ -185,7 +186,7 @@ export function PpePage({ goVehicle, goTime }: { goVehicle?: () => void; goTime?
         <button type="button" className={`btn sm${newPhoto || savedUrl ? ' ghost' : ''}`} disabled={uploading || !check} onClick={() => camRef.current?.click()}>
           <span className="ii" aria-hidden><CameraIcon /></span>{uploading ? 'กำลังอัปโหลด…' : newPhoto || savedUrl ? 'ถ่ายใหม่' : 'กดเพื่อถ่ายรูป'}
         </button>
-      </div>
+      </div>}
       {zoom && <Lightbox photos={[{ url: zoom, caption: `รูปทีม · ${check?.plate ?? ''}` }]} start={0} onClose={() => setZoom('')} />}
 
       <div className="row spread mt">
@@ -193,7 +194,7 @@ export function PpePage({ goVehicle, goTime }: { goVehicle?: () => void; goTime?
           <button className="btn ghost sm" type="button" onClick={allHave}>มีครบทุกคน</button>
           {saved.length > 0 && <button className="btn ghost sm" type="button" onClick={() => setEditing(null)}>ยกเลิกการแก้ไข</button>}
         </div>
-        <button className="btn" type="button" disabled={saving || uploading || !check || (!newPhoto && !savedPhoto)} onClick={save}>{saving ? 'กำลังบันทึก…' : 'บันทึก PPE'}</button>
+        <button className="btn" type="button" disabled={saving || uploading || !check || (FEATURES.ppePhoto && !newPhoto && !savedPhoto)} onClick={save}>{saving ? 'กำลังบันทึก…' : 'บันทึก PPE'}</button>
       </div>
     </section>
   );

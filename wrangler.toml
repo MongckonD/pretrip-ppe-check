@@ -58,4 +58,7 @@ FEATURE_STORE_TIMER = "1"
 FEATURE_STORE_LOG = "1"
 # ส่งมอบเงินที่สาขา (trip_money_handovers, migration 0032): on since 2026-11-29
 FEATURE_MONEY_HANDOVER = "1"
+# PPE team photo (ppe_team_photos, migration 0035) and ถึงสาขา (trip_branch_arrivals, 0036): off on live since 2026-12-01
+FEATURE_PPE_PHOTO = "0"
+FEATURE_BRANCH_ARRIVAL = "0"
 

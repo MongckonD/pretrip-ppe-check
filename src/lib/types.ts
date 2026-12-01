@@ -233,7 +233,7 @@ export interface StoreLogDay {
   money: MoneyHandover | null;
   stores: StorePhoto[];
 }
-export interface StoreLogReport { from: string; to: string; /** money stamps switched on */ money: boolean; days: StoreLogDay[] }
+export interface StoreLogReport { from: string; to: string; /** money stamps switched on */ money: boolean; /** ถึงสาขา switched on */ arrive?: boolean; days: StoreLogDay[] }
 export interface StorePhotoDay {
   date: string;
   /** today's vehicle check of my team (null = no check yet → cannot add) */

@@ -120,7 +120,7 @@ export function StoreLog({ refreshKey }: { refreshKey: number }) {
 
       {!data && !error && <div className="empty">กำลังโหลด…</div>}
       {data && <Cards days={days} money={data.money} />}
-      {data && <DayTable days={days} money={data.money} from={applied.from} to={applied.to} />}
+      {data && <DayTable days={days} money={data.money} arrive={!!data.arrive} from={applied.from} to={applied.to} />}
     </>
   );
 }
@@ -156,7 +156,7 @@ function Cards({ days, money }: { days: StoreLogDay[]; money: boolean }) {
 
 const PAGE_SIZE = 10;
 
-function DayTable({ days, money, from, to }: { days: StoreLogDay[]; money: boolean; from: string; to: string }) {
+function DayTable({ days, money, arrive, from, to }: { days: StoreLogDay[]; money: boolean; arrive: boolean; from: string; to: string }) {
   const [page, setPage] = useState(0);
   const [open, setOpen] = useState<string | null>(null);
   const [zoom, setZoom] = useState<{ photos: LightboxPhoto[]; start: number } | null>(null);
@@ -165,16 +165,16 @@ function DayTable({ days, money, from, to }: { days: StoreLogDay[]; money: boole
   const p = Math.min(page, pages - 1);
   const shown = days.slice(p * PAGE_SIZE, (p + 1) * PAGE_SIZE);
   const keyOf = (d: StoreLogDay) => `${d.date}|${d.plate}`;
-  const cols = money ? 10 : 8;
+  const cols = 8 + (money ? 1 : 0) + (arrive ? 1 : 0);
 
   function csv() {
     const head = ['วันที่', 'ทะเบียนรถ', 'D-Man', 'เริ่มงาน', 'จบงาน',
       'ร้านที่', 'สถานะร้าน', 'เหตุผลที่ยกเลิก', 'เวลาถึงร้าน', 'เริ่มจับเวลา', 'หยุดจับเวลา', 'เวลาเดินทางมาร้านนี้ (นาที)', 'เวลาในร้าน (นาที)', 'ประเภทร้าน', 'ลังที่ต้องส่ง',
-      'รูปหน้าร้าน', ...SLOTS.map((x) => `รูป ${x.name}`), 'เพิ่มร้านโดย', ...(money ? ['ถึงสาขา', 'ถึงสาขา บันทึกโดย', 'ส่งมอบเงิน', 'ส่งมอบเงิน บันทึกโดย'] : [])];
+      'รูปหน้าร้าน', ...SLOTS.map((x) => `รูป ${x.name}`), 'เพิ่มร้านโดย', ...(arrive ? ['ถึงสาขา', 'ถึงสาขา บันทึกโดย'] : []), ...(money ? ['ส่งมอบเงิน', 'ส่งมอบเงิน บันทึกโดย'] : [])];
     const rows: (string | number)[][] = [];
     for (const d of days) {
       const dayCols = [mdy(d.date), d.plate, d.dman, t(d.work_started_at), t(d.work_ended_at)];
-      const moneyCols = money ? [d.arrive?.time ?? '', d.arrive?.by ?? '', d.money?.time ?? '', d.money?.by ?? ''] : [];
+      const moneyCols = [...(arrive ? [d.arrive?.time ?? '', d.arrive?.by ?? ''] : []), ...(money ? [d.money?.time ?? '', d.money?.by ?? ''] : [])];
       if (!d.stores.length) { rows.push([...dayCols, '', '', '', '', '', '', '', '', '', '', '', ...SLOTS.map(() => ''), '', ...moneyCols]); continue; }
       d.stores.forEach((s, i) => {
         const m = storeMin(s);
@@ -213,7 +213,7 @@ function DayTable({ days, money, from, to }: { days: StoreLogDay[]; money: boole
             <thead>
               <tr>
                 <th>วันที่</th><th>ทะเบียนรถ</th><th>D-Man</th><th className="num">เริ่มงาน</th><th className="num">จบงาน</th>
-                <th className="num">ร้าน</th><th className="num">ลัง</th>{money && <th className="num">ถึงสาขา</th>}{money && <th className="num">ส่งมอบเงิน</th>}<th />
+                <th className="num">ร้าน</th><th className="num">ลัง</th>{arrive && <th className="num">ถึงสาขา</th>}{money && <th className="num">ส่งมอบเงิน</th>}<th />
               </tr>
             </thead>
             <tbody>
@@ -230,7 +230,7 @@ function DayTable({ days, money, from, to }: { days: StoreLogDay[]; money: boole
                       <td className="num">{d.work_ended_at ? t(d.work_ended_at) : d.work_started_at ? <span className="pill w">ยังทำงาน</span> : '–'}</td>
                       <td className="num">{d.stores.length - cancelledOf(d)}{cancelledOf(d) > 0 && <span className="note"> · ยกเลิก {cancelledOf(d)}</span>}</td>
                       <td className="num">{casesOf(d) ? casesOf(d).toLocaleString('th-TH') : '–'}</td>
-                      {money && <td className="num">{d.arrive ? <span title={`บันทึกโดย ${d.arrive.by}`}>{d.arrive.time}</span> : <span className="note">ยังไม่กด</span>}</td>}
+                      {arrive && <td className="num">{d.arrive ? <span title={`บันทึกโดย ${d.arrive.by}`}>{d.arrive.time}</span> : <span className="note">ยังไม่กด</span>}</td>}
                       {money && <td className="num">{d.money ? <span title={`บันทึกโดย ${d.money.by}`}>{d.money.time}</span> : <span className="note">ยังไม่กด</span>}</td>}
                       <td>
                         <button type="button" className="btn ghost sm" disabled={!d.stores.length} aria-expanded={isOpen}

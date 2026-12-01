@@ -40,6 +40,16 @@ export const FEATURES = {
    * On since 2026-11-29 (live, staging and local development).
    */
   moneyHandover: on(import.meta.env.VITE_FEATURE_MONEY_HANDOVER),
+  /**
+   * PPE "ถ่ายรูปเพื่อยืนยันว่ามีการตรวจ PPE" (team photo required before saving) + admin column "รูปทีม".
+   * Staging only for now (live off since 2026-12-01); needs the Worker var FEATURE_PPE_PHOTO too.
+   */
+  ppePhoto: on(import.meta.env.VITE_FEATURE_PPE_PHOTO),
+  /**
+   * work page "ถึงสาขา" stamp above the money handover + its column in the admin store log / DATA.
+   * Staging only for now (live off since 2026-12-01); needs moneyHandover and the Worker var FEATURE_BRANCH_ARRIVAL too.
+   */
+  branchArrival: on(import.meta.env.VITE_FEATURE_BRANCH_ARRIVAL),
 } as const;
 
 /**

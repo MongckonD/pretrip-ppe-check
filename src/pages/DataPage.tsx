@@ -140,10 +140,11 @@ function storeLogTable(r: StoreLogReport): Table {
 
 /** 1 row = 1 vehicle / day: work times, number of stores, money handed over at the branch */
 function moneyTable(r: StoreLogReport): Table {
-  const head = ['วันที่', 'เดือน', 'ทะเบียนรถ', 'ชื่อ D-Man', 'เริ่มงาน', 'จบงาน', 'จำนวนร้านที่ส่ง', 'ร้านที่ยกเลิก', 'ลังรวม', 'ถึงสาขา', 'ถึงสาขา บันทึกโดย', 'ส่งมอบเงิน', 'ส่งมอบเงิน บันทึกโดย'];
+  const arr = !!r.arrive;
+  const head = ['วันที่', 'เดือน', 'ทะเบียนรถ', 'ชื่อ D-Man', 'เริ่มงาน', 'จบงาน', 'จำนวนร้านที่ส่ง', 'ร้านที่ยกเลิก', 'ลังรวม', ...(arr ? ['ถึงสาขา', 'ถึงสาขา บันทึกโดย'] : []), 'ส่งมอบเงิน', 'ส่งมอบเงิน บันทึกโดย'];
   const rows = byDayPlate(r).map((d) => [
     d.date, d.date.slice(0, 7), d.plate, d.dman, tm(d.work_started_at), tm(d.work_ended_at), activeStores(d.stores).length, d.stores.length - activeStores(d.stores).length,
-    activeStores(d.stores).reduce((n, s) => n + (s.cases ?? 0), 0), d.arrive?.time ?? '', d.arrive?.by ?? '', d.money?.time ?? '', d.money?.by ?? '',
+    activeStores(d.stores).reduce((n, s) => n + (s.cases ?? 0), 0), ...(arr ? [d.arrive?.time ?? '', d.arrive?.by ?? ''] : []), d.money?.time ?? '', d.money?.by ?? '',
   ]);
   return { head, rows, codeFrom: -1, codeTo: -1 };
 }
@@ -205,7 +206,7 @@ function useTabData(tab: Tab, month: string, reloadKey: number) {
         const r = await adminStoreLog(`${month}-01`, lastDay(month));
         return [
           { table: storeLogTable(r) },
-          ...(r.money ? [{ key: 'storelog-money', title: 'เวลาถึงสาขา / ส่งมอบเงิน', note: '1 แถว = รถ 1 คัน / วัน', table: moneyTable(r) }] : []),
+          ...(r.money ? [{ key: 'storelog-money', title: r.arrive ? 'เวลาถึงสาขา / ส่งมอบเงิน' : 'เวลาส่งมอบเงินที่สาขา', note: '1 แถว = รถ 1 คัน / วัน', table: moneyTable(r) }] : []),
         ];
       }
       return [{ table: storeTable(await listStoreVisitReport(`${month}-01`, lastDay(month))) }];

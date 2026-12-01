@@ -20,6 +20,10 @@ export interface Env {
   FEATURE_STORE_LOG?: string;
   /** "1" = ส่งมอบเงินที่สาขา (trip_money_handovers, migration 0032) API on — staging only for now; otherwise 404 */
   FEATURE_MONEY_HANDOVER?: string;
+  /** "1" = PPE needs a team photo before saving (ppe_team_photos, migration 0035); off = PPE saves without one */
+  FEATURE_PPE_PHOTO?: string;
+  /** "1" = "ถึงสาขา" stamp API on (trip_branch_arrivals, migration 0036); needs FEATURE_MONEY_HANDOVER too — otherwise 404 */
+  FEATURE_BRANCH_ARRIVAL?: string;
 }
 
 export interface Ctx {
@@ -758,17 +762,19 @@ export async function savePpeInspections({ env, actor, req }: Ctx) {
     throw conflict(`PPE ของ ${locked.map((r) => r.employee_id).join(', ')} หัวหน้าอนุมัติแล้ว แก้ไขไม่ได้`);
   }
 
-  // team photo (migration 0035): required — a new upload (b.photo), or the one already saved for this vehicle today
-  const oldPhoto = await env.DB.prepare(`SELECT r2_key FROM ppe_team_photos WHERE inspect_date = ?1 AND vehicle_id = ?2`)
-    .bind(date, vehicle.id).first<{ r2_key: string }>();
+  // team photo (migration 0035, switch FEATURE_PPE_PHOTO): required — a new upload (b.photo), or the one already saved today
+  const ppePhoto = env.FEATURE_PPE_PHOTO === '1';
+  const oldPhoto = ppePhoto
+    ? await env.DB.prepare(`SELECT r2_key FROM ppe_team_photos WHERE inspect_date = ?1 AND vehicle_id = ?2`).bind(date, vehicle.id).first<{ r2_key: string }>()
+    : null;
   let newPhoto: string | null = null;
-  if (b.photo !== undefined && b.photo !== null && b.photo !== '') {
+  if (ppePhoto && b.photo !== undefined && b.photo !== null && b.photo !== '') {
     const k = photoKey(String(b.photo));
     if (!k.includes(`/${date}/`) || !k.includes('_ppe_')) throw bad('รูปทีมไม่ถูกต้อง ถ่ายใหม่');
     if (!(await env.PHOTOS.head(k))) throw bad('ไม่พบรูปทีม ถ่ายใหม่');
     if (k !== oldPhoto?.r2_key) newPhoto = k;
   }
-  if (!newPhoto && !oldPhoto) throw bad('ถ่ายรูปทีมก่อนบันทึก PPE');
+  if (ppePhoto && !newPhoto && !oldPhoto) throw bad('ถ่ายรูปทีมก่อนบันทึก PPE');
 
   const rowsJson = JSON.stringify(rows);
   await env.DB.batch([

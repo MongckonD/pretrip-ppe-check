@@ -12,6 +12,7 @@ import { Lightbox } from '../components/Lightbox';
 import type { PpeInspection, PpeResult, VehicleInspection } from '../lib/types';
 import { AlertIcon, CheckCircleIcon, HourglassIcon, ListIcon, PercentIcon, SearchIcon, UsersIcon } from '../components/Icons';
 import { downloadText, errMsg, toCsv, today } from '../lib/utils';
+import { FEATURES } from '../lib/features';
 
 type Result = 'ok' | 'missing' | 'partial' | 'none';
 const RESULT: Record<Result, { text: string; cls: string }> = {
@@ -200,7 +201,7 @@ export function PpeReportPage() {
                   <tr>
                     <th className="num">ลำดับ</th><th>วันที่</th><th>พนักงาน</th><th>หน้าที่</th><th>ทะเบียนรถ</th><th>ผู้ตรวจ</th>
                     {items.map((i) => <th key={i.code} className="c">{i.name}</th>)}
-                    <th>ผล</th><th>รูปทีม</th>
+                    <th>ผล</th>{FEATURES.ppePhoto && <th>รูปทีม</th>}
                   </tr>
                 </thead>
                 <tbody>
@@ -217,7 +218,7 @@ export function PpeReportPage() {
                         return <td key={it.code} className="c">{v === 1 ? <span className="vs-yes" title="มี">✓</span> : v === 2 ? <span className="vs-no" title="ไม่มี">✕</span> : <span className="note">–</span>}</td>;
                       })}
                       <td><span className={`pill ${RESULT[r.result].cls}`}>● {RESULT[r.result].text}</span></td>
-                      <td>{r.photo ? <button type="button" className="btn ghost sm" onClick={() => void openPhoto(r)}>ดูรูป</button> : <span className="note">–</span>}</td>
+                      {FEATURES.ppePhoto && <td>{r.photo ? <button type="button" className="btn ghost sm" onClick={() => void openPhoto(r)}>ดูรูป</button> : <span className="note">–</span>}</td>}
                     </tr>
                   ))}
                 </tbody>

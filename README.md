@@ -1,89 +1,117 @@
-# Pre-Trip PPE Check · Piyachart 54
+# D-Trip · Delivery Team App
 
-ระบบตรวจรถก่อนออกงาน (23 ข้อ) + ตรวจ PPE พนักงาน (4 รายการ) + รูปถ่ายรถ 5 มุม
+ระบบสำหรับทีมส่งสินค้า: ตรวจรถก่อนออกงาน, ตรวจ PPE, บันทึกเวลาการทำงาน, เวลาร้านค้า และส่งมอบเงินที่สาขา
+พร้อมหน้าผู้ดูแลระบบสำหรับอนุมัติ ดูรายงาน และดาวน์โหลดข้อมูล
 
 - **Frontend:** React 18 + Vite + TypeScript
-- **Backend:** Cloudflare — D1 (ฐานข้อมูล) + R2 (รูปถ่าย) + Worker API (login ด้วย id_user + รหัสผ่าน)
-- **ธีมสี:** Coca-Cola `#F40009` / `#1E1E1E`
+- **Backend:** Cloudflare Worker (API) + D1 (ฐานข้อมูล) + R2 (รูปถ่าย)
+- **Login:** รหัสพนักงาน + รหัสผ่าน · ไม่ได้ใช้งาน 30 นาที หรือปิดเบราว์เซอร์ = ออกจากระบบ
 
-## สถานะตอนนี้
+## เว็บไซต์
 
-| ส่วน | สถานะ |
-|---|---|
-| หน้าเว็บ | ✅ https://dtrip.heyrockydev.com — ใช้ข้อมูลจริง (ลิงก์เดิม workers.dev ปิดแล้ว) |
-| D1 `pretrip-ppe` | ✅ สร้างบน Cloudflare และรัน migration แล้ว |
-| R2 `pretrip-inspection-photos` | ✅ สร้างแล้ว (private) — รูปตรวจรถ |
-| R2 `pretrip-driver-licenses` | ✅ สร้างแล้ว (private) — รูปใบขับขี่โดยเฉพาะ |
-| Worker API (`worker/`) + `src/lib/api.cloudflare.ts` | ✅ deploy แล้ว |
-| Login | ✅ id_user + รหัสผ่าน · ไม่ได้ใช้งาน 30 นาที หรือปิดเบราว์เซอร์ = ออกจากระบบอัตโนมัติ (ทั้ง 2 role · `IDLE_MINUTES` ใน worker/auth.ts + src/lib/session.ts) · สิทธิ์ `admin` (ทุกอย่าง) / `user` (พนักงาน) · admin เพิ่มผู้ใช้ได้ที่แท็บตั้งค่า → ผู้ใช้งานระบบ |
-| ข้อมูลพนักงาน / รถ | ✅ import จากไฟล์จริงแล้ว (ประเภทรถยังว่าง) |
-
-## หน้าเว็บ (ฐานข้อมูลและ API ชุดเดียวกัน)
-
-| หน้า | ที่อยู่ | ใครใช้ | แท็บ |
+| | ที่อยู่ | ฐานข้อมูล / รูป | deploy |
 |---|---|---|---|
-| พนักงาน | `/` | เฉพาะ `user` (และหน้า login สำหรับคนที่ยังไม่เข้าระบบ) | ตรวจรถ `/vehicle` · PPE `/ppe` · Time activities `/time-activities` |
-| ผู้ดูแลระบบ | `/admin/` | เฉพาะ `admin` | หน้าหลัก `/admin/home` · ภาพรวม `/admin/overview` · ข้อมูล `/admin/data` · ใบขับขี่ `/admin/licenses` · ตั้งค่า `/admin/settings` |
+| เว็บจริง | https://dtrip.heyrockydev.com | D1 `pretrip-ppe` · R2 `pretrip-inspection-photos`, `pretrip-driver-licenses` | `npm run deploy` |
+| เว็บทดลอง | https://dtrip-test.heyrockydev.com | D1 `pretrip-ppe-staging` · R2 `*-staging` (แยกจากเว็บจริงทั้งหมด) | `npm run deploy:staging` |
 
-- หน้าพนักงานมีแท็บ **ใบขับขี่** `/license` ด้วย
-- ทุกแท็บมี path ของตัวเอง: แชร์ลิงก์ / refresh / ปุ่มย้อนกลับของเบราว์เซอร์ได้ · path ที่ไม่รู้จักจะเปิดแท็บแรกของหน้านั้น
+ลำดับการทำงาน: แก้ในเครื่อง → `npm run test:delivery` → ขึ้นเว็บทดลอง → ขึ้นเว็บจริง
 
-- **แต่ละ role เข้าได้หน้าเดียว** ไม่มีปุ่มสลับหน้า: login ที่ `/` แล้ว admin ไป `/admin/`, user อยู่ `/`
-- Worker เลือกหน้าให้ตาม session ทุกครั้ง (`run_worker_first = true`): admin เปิดหน้าอื่นถูกพากลับ `/admin/` ส่วน user / คนที่ยังไม่ login เปิด `/admin` (ทุกรูปแบบ เช่น `/ADMIN`, `/%61dmin`, `/admin/index.html`) ถูกพากลับ `/`
-- API แยกสิทธิ์เหมือนกัน: บันทึก/ลบ ตรวจรถ · PPE · Time activities · อัปโหลดรูป = `user` เท่านั้น · จัดการผู้ใช้ / ข้อมูลหลัก / อนุมัติ = `admin` เท่านั้น
-- โหมดทดสอบ (`npm run dev`) ไม่มี login จึงเปิดได้ทั้ง `/` และ `/admin/` (ใช้ในเครื่องเท่านั้น)
-- โค้ด: `src/App.tsx` (พนักงาน), `src/admin/` (ผู้ดูแล), `src/components/AppShell.tsx` + `AuthGate.tsx` ใช้ร่วมกัน · Vite build 2 หน้า (`index.html`, `admin/index.html`)
+ค่าของเว็บทดลอง (`.env.staging`, สคริปต์ `deploy:staging` / `build:staging`, บล็อก `[env.staging]` ใน `wrangler.toml`) อยู่ใน branch `staging` เท่านั้น ไม่อยู่ใน `main`
 
-ขั้นตอน deploy และรายละเอียด API อยู่ใน [`cloudflare/README.md`](cloudflare/README.md) หัวข้อ 5–6
+## การใช้งาน
 
-## รันหน้าเว็บ (โหมดทดสอบ)
+แต่ละ role เข้าได้หน้าเดียว: login ที่ `/` แล้ว admin ไป `/admin/` ส่วนพนักงานอยู่ที่ `/`
+
+### พนักงาน (`user`)
+
+| แท็บ | ทำอะไร |
+|---|---|
+| ตรวจรถ `/vehicle` | ตรวจ 23 ข้อ + รูปรถ + เลขไมล์ · D-Man เลือกเป็นคนที่ login ให้อัตโนมัติ · ต้องเป็น D-Man หรือ Helper ของรถคันนั้นถึงบันทึกได้ · 1 คนอยู่ได้ทีมเดียวต่อวัน |
+| PPE `/ppe` | ตรวจ PPE ของทุกคนในทีม (รูปทีมยืนยันการตรวจ: สวิตช์ `ppePhoto`) |
+| Time activities `/time-activities` | เริ่มงาน / จบงาน · บันทึกเวลาร้านค้า (รูปหน้าร้าน, จับเวลาในร้าน, รูปอุปกรณ์ก่อน/หลัง, ยกเลิกร้านพร้อมเหตุผล) · ถึงสาขา (สวิตช์ `branchArrival`) · ส่งมอบเงินที่สาขา |
+| ใบขับขี่ `/license` | ถ่ายรูปใบขับขี่ อ่านข้อมูลด้วย OCR · แจ้งเตือนก่อนหมดอายุ 60 วัน |
+
+- login ครั้งแรกต้องยอมรับความยินยอมการใช้ข้อมูลส่วนบุคคล (`src/lib/consent.ts`) และเปลี่ยนรหัสผ่านเริ่มต้น
+- ทุกคนในทีมเห็นงานของรถคันเดียวกัน · ปุ่มที่ลบหรือยกเลิกต้องแตะ 2 ครั้ง (ไม่มี pop-up)
+
+### ผู้ดูแลระบบ (`admin`)
+
+| แท็บ | ทำอะไร |
+|---|---|
+| หน้าหลัก `/admin/home` | ภาพรวมของวัน · ข้อมูลเวลาร้านค้า (ช่วงวันที่ ≤ 31 วัน, ถึงสาขา / ส่งมอบเงิน, ดาวน์โหลด CSV) |
+| สถานะรถ `/admin/vehicle-status` | ผลการตรวจรถ + อนุมัติ / ไม่อนุมัติ · บันทึกโดย / แก้ไขล่าสุดโดย |
+| PPE `/admin/ppe` | ผลการตรวจ PPE (+ รูปทีม เมื่อเปิดสวิตช์) |
+| สรุป `/admin/summary` | สรุปผลการทำงานรายคน / รายวัน |
+| ภาพรวม `/admin/overview` | ภาพรวมประจำเดือน (กราฟ) |
+| ข้อมูล `/admin/data` | ตาราง DATA รถ, DATA PPE, DATA เวลาร้านค้า และดาวน์โหลด |
+| ใบขับขี่ `/admin/licenses` | ใบขับขี่ที่พนักงานส่งแล้ว |
+| ตั้งค่า `/admin/settings` | ผู้ใช้งานระบบ, พนักงาน, รถ, รายการตรวจ, นำเข้าจาก Excel |
+
+## สวิตช์เปิด-ปิดฟังก์ชัน
+
+ฟังก์ชันที่ยังไม่ปล่อยใช้เก็บโค้ดไว้แต่ซ่อนด้วยสวิตช์ 2 ชั้น ต้องตั้งให้ตรงกันทั้งคู่:
+หน้าเว็บ `VITE_FEATURE_*` (`.env.production` / `.env.staging`, อ่านใน `src/lib/features.ts`) และ Worker `FEATURE_*` (`wrangler.toml`)
+
+| สวิตช์ | ฟังก์ชัน | เว็บจริง | เว็บทดลอง |
+|---|---|---|---|
+| `STORE_LOG` | บันทึกเวลาร้านค้า + ข้อมูลเวลาร้านค้า (admin) | เปิด | เปิด |
+| `MONEY_HANDOVER` | ส่งมอบเงินที่สาขา | เปิด | เปิด |
+| `PPE_PHOTO` | รูปทีมยืนยันการตรวจ PPE (บังคับก่อนบันทึก) | ปิด | เปิด |
+| `BRANCH_ARRIVAL` | ถึงสาขา (ต้องเปิด `MONEY_HANDOVER` ด้วย) | ปิด | เปิด |
+| `STORE_DELIVERY`, `STORE_TIMER` | ระบบแผนส่งร้านแบบเดิม (API) | เปิด | เปิด |
+| `ADMIN_PLAN`, `STAFF_STORES`, `STORE_REPORTS` | หน้าแผนส่งร้านแบบเดิม | ปิด | ปิด |
+
+เปิดใช้: ตั้งเป็น `1` ทั้งใน `.env.production` และ `[vars]` ของ `wrangler.toml` แล้ว `npm run deploy` (ไม่ต้องแก้ฐานข้อมูล)
+
+## รันในเครื่อง
 
 ```bash
 npm install
-npm run dev               # http://localhost:5173
-```
-- มุมขวาบนจะขึ้นป้าย **โหมดทดสอบ** และไม่มีหน้า login
-- ข้อมูลเก็บในเบราว์เซอร์ (localStorage + รูปใน IndexedDB) มีข้อมูลตัวอย่างของเดือนนี้ให้ดูกราฟได้ทันที
-- แท็บ **ตั้งค่า** มีปุ่ม "สร้างข้อมูลตัวอย่างใหม่" และ "ล้างบันทึกการตรวจทั้งหมด"
-- ชั้นข้อมูลอยู่ที่ `src/lib/api.ts`: `VITE_BACKEND=cloudflare` (ตั้งใน `.env.production`) → `api.cloudflare.ts`, อย่างอื่น → `api.mock.ts`
-- ทดสอบกับ API จริงในเครื่อง: `npm run dev:api` + `npm run dev:cf` (ดู cloudflare/README.md หัวข้อ 6)
-
-## ความยินยอม + ใบขับขี่ (พนักงาน role `user`)
-
-1. login แล้วต้องกด **ยอมรับความยินยอมในการใช้ข้อมูลส่วนบุคคล** ก่อน (ข้อความอยู่ที่ `src/lib/consent.ts`)
-   - Worker บล็อก API ทุกตัวของ user ที่ยังไม่ยอมรับ (ยกเว้น /api/me, เปลี่ยนรหัสผ่าน, /api/consent)
-   - แก้ข้อความเมื่อไร ให้เปลี่ยน `version` ใน `src/lib/consent.ts` และ `CONSENT_VERSION` ใน `worker/auth.ts` ให้ตรงกัน → ทุกคนต้องกดยอมรับใหม่
-2. **ถ่ายรูปใบขับขี่** (ใช้กล้องเท่านั้น ไม่มีเลือกรูปจากเครื่อง) · ตอนนี้มีปุ่ม **ข้ามไปหน้าหลัก** (แถบเตือนจะขึ้นจนกว่าจะส่ง) — จะบังคับถ่ายก่อนใช้งาน ให้ตั้ง `LICENSE_REQUIRED` (src/lib/license.ts) และ `REQUIRE_LICENSE` (worker/index.ts) เป็น true — อ่าน ชื่อ-นามสกุล / เลขที่ / วันหมดอายุ อัตโนมัติด้วย OCR (Tesseract.js ไทย+อังกฤษ ทำงานในเครื่องผู้ใช้) ให้ผู้ใช้ตรวจ/แก้ แล้วกด "บันทึกและไปหน้าหลัก"
-   - เมื่อเปิดบังคับ Worker จะบล็อก API ของ user ที่ยังไม่มีใบขับขี่ด้วย (ยกเว้น /api/me, เปลี่ยนรหัสผ่าน, ความยินยอม, ส่ง/ดูใบขับขี่ของตัวเอง)
-3. **แจ้งเตือน** บนทุกหน้าเมื่อยังไม่ส่ง / เหลือ ≤ 60 วัน / หมดอายุแล้ว · admin ดูใบขับขี่ที่พนักงานส่งแล้วได้ที่แท็บ **ใบขับขี่** `/admin/licenses` (เฉพาะที่ส่งแล้ว)
-
-- ตาราง: `user_consents`, `driver_licenses` (migration 0006 · 0007 ลบ view/index ที่ไม่ได้ใช้) · รูปเก็บใน R2 bucket แยก `pretrip-driver-licenses` (binding `LICENSES`) key `licenses/<user>/<uuid>.jpg` — D1 เก็บแค่ key (ส่งใบใหม่ → ลบรูปเก่า)
-- ปรับจำนวนวันแจ้งเตือน: `LICENSE_WARN_DAYS` ใน `worker/license-routes.ts` และ `src/lib/license.ts`
-
-## ฐานข้อมูล (Cloudflare D1 + R2)
-
-รายละเอียดทั้งหมดอยู่ใน [`cloudflare/README.md`](cloudflare/README.md): ER diagram, พจนานุกรมข้อมูล, การจับคู่กับไฟล์ Excel,
-view สำหรับรายงาน, ตัวอย่างโค้ด Worker และข้อจำกัดของ D1
-
-- migration: `cloudflare/migrations/` (schema → views → seed)
-- config: `wrangler.toml` (binding `DB` = D1, `PHOTOS` = R2)
-
-```bash
-npx wrangler d1 migrations apply pretrip-ppe --local    # ทดสอบในเครื่อง
+npm run dev          # โหมดทดสอบ http://localhost:5173 — ไม่มี login, ข้อมูลอยู่ในเบราว์เซอร์
 ```
 ```bash
-npx wrangler d1 migrations apply pretrip-ppe --remote   # ขึ้น Cloudflare จริง
+npm run dev:api      # Worker + D1/R2 ในเครื่อง (port 8787) — ค่าสวิตช์อยู่ใน .dev.vars
+npm run dev:cf       # หน้าเว็บที่ต่อกับ Worker ในเครื่อง
 ```
+
+## ทดสอบ
+
+```bash
+npm run test:delivery                  # ทดสอบ API กับ Worker + D1 ในเครื่อง (ลบข้อมูลทดสอบเองเมื่อจบ)
+SWITCHES_OFF=1 npm run test:delivery   # ทดสอบแบบเว็บจริง (ปิด PPE_PHOTO และ BRANCH_ARRIVAL)
+```
+- ต้องมีบัญชีตัวอย่างในฐานข้อมูลเครื่อง: `super1` (admin), `staff1` / `staff2` (user) — รายละเอียดอยู่หัวไฟล์ `tests/delivery-plan.test.mjs`
+- ทุกกฎใหม่ต้องมีเทสต์ก่อนขึ้นเว็บ
+
+## ฐานข้อมูล
+
+- migration อยู่ใน `cloudflare/migrations/` (ล่าสุด 0036) · ER diagram, พจนานุกรมข้อมูล, view และกฎของฐานข้อมูลอยู่ใน [`cloudflare/README.md`](cloudflare/README.md)
+- รูปเก็บใน R2 ส่วน D1 เก็บแค่ key · รูปที่ไม่ได้ใช้เกิน 24 ชม. ถูกลบอัตโนมัติทุกคืน (cron `0 20 * * *` UTC)
+
+```bash
+npx wrangler d1 migrations apply pretrip-ppe --local     # ในเครื่อง
+npx wrangler d1 migrations apply pretrip-ppe --remote    # เว็บจริง
+```
+
+ก่อนแก้ฐานข้อมูลจริง: บันทึกจุดย้อนเวลา (`npx wrangler d1 time-travel info pretrip-ppe`), นับข้อมูลก่อน/หลัง
+แล้วตรวจ `PRAGMA quick_check` และ `PRAGMA foreign_key_check` · ย้อนกลับได้ 30 วันด้วย `wrangler d1 time-travel restore`
 
 ## โครงสร้างโค้ด
+
 ```
-worker/       Cloudflare Worker API (index, auth, routes, validate)
+worker/                 Cloudflare Worker API
+  index.ts              เส้นทาง API + เลือกหน้าตาม role
+  auth.ts               login, session, สิทธิ์
+  routes.ts             ตรวจรถ, PPE, ข้อมูลหลัก, รูป
+  trip-routes.ts        เริ่มงาน / จบงาน
+  store-photo-routes.ts บันทึกเวลาร้านค้า + ข้อมูลเวลาร้านค้า (admin)
+  money-routes.ts       ส่งมอบเงิน + ถึงสาขา
 src/
-  lib/        api (ตัวสลับ), api.cloudflare (API จริง), api.mock (โหมดทดสอบ), types, utils, seed, image
-  components/ Toast, MasterContext, Fields (Seg, selects), Charts (SVG)
-  pages/      VehiclePage, PpePage, DashboardPage, DataPage, SettingsPage
-cloudflare/
-  migrations/ SQL schema + views + seed สำหรับ D1
-  README.md   เอกสารออกแบบฐานข้อมูล
-wrangler.toml
+  App.tsx, pages/       หน้าพนักงาน
+  admin/                หน้าผู้ดูแลระบบ
+  components/           ส่วนที่ใช้ร่วมกัน (AppShell, Toast, Lightbox, ConfirmButton, …)
+  lib/                  api (ตัวสลับ) · api.cloudflare (API จริง) · api.mock (โหมดทดสอบ) · features · types
+cloudflare/migrations/  SQL ของ D1
+tests/                  ทดสอบ API (delivery-plan.test.mjs)
+wrangler.toml           ค่า Worker, D1, R2, สวิตช์
 ```
