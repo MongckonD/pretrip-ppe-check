@@ -399,19 +399,20 @@ export async function adminStoreLog({ env, actor, url }: Ctx) {
   if ((Date.parse(to) - Date.parse(from)) / 86_400_000 > 30) throw bad('เลือกช่วงวันที่ได้ไม่เกิน 31 วัน');
   // money stamps only where that feature (and its table, migration 0032) is switched on
   const money = env.FEATURE_MONEY_HANDOVER === '1';
+  // ถึงสาขา only where its switch (and table, migration 0036) is on
+  const arrive = money && env.FEATURE_BRANCH_ARRIVAL === '1';
   const [trips, stores] = await env.DB.batch([
     env.DB.prepare(
       `SELECT t.id, t.activity_date, t.vehicle_id, v.plate, coalesce(e.name, t.dman_id) AS dman, t.work_started_at, t.work_ended_at,
-              ${money ? `m.handed_at, coalesce(nullif(mu.display_name, ''), me.name, m.handed_by) AS money_by,
-              a.arrived_at, coalesce(nullif(au.display_name, ''), ae.name, a.arrived_by) AS arrive_by`
-    : 'NULL AS handed_at, NULL AS money_by, NULL AS arrived_at, NULL AS arrive_by'}
+              ${money ? `m.handed_at, coalesce(nullif(mu.display_name, ''), me.name, m.handed_by) AS money_by` : 'NULL AS handed_at, NULL AS money_by'},
+              ${arrive ? `a.arrived_at, coalesce(nullif(au.display_name, ''), ae.name, a.arrived_by) AS arrive_by` : 'NULL AS arrived_at, NULL AS arrive_by'}
          FROM trip_activities t
          JOIN vehicles v ON v.id = t.vehicle_id
          LEFT JOIN employees e ON e.id = t.dman_id
          ${money ? `LEFT JOIN trip_money_handovers m ON m.trip_activity_id = t.id
          LEFT JOIN users mu ON mu.id = m.handed_by
-         LEFT JOIN employees me ON me.id = mu.employee_id
-         LEFT JOIN trip_branch_arrivals a ON a.trip_activity_id = t.id
+         LEFT JOIN employees me ON me.id = mu.employee_id` : ''}
+         ${arrive ? `LEFT JOIN trip_branch_arrivals a ON a.trip_activity_id = t.id
          LEFT JOIN users au ON au.id = a.arrived_by
          LEFT JOIN employees ae ON ae.id = au.employee_id` : ''}
         WHERE t.activity_date BETWEEN ?1 AND ?2`,
@@ -446,7 +447,7 @@ export async function adminStoreLog({ env, actor, url }: Ctx) {
     d.stores.push(out(r));
   }
   const list = [...days.values()].sort((a, b) => b.date.localeCompare(a.date) || a.plate.localeCompare(b.plate, 'th'));
-  return json({ from, to, money, days: list });
+  return json({ from, to, money, arrive, days: list });
 }
 
 /* ------------------------------------------------------------------------------------------------------------------

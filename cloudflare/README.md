@@ -1,6 +1,6 @@
 # ฐานข้อมูลบน Cloudflare · Pre-Trip PPE Check
 
-ออกแบบจากไฟล์ `Piyachart54_PreTrip_PPE_Admin_BI_v2.xlsx` (7 ชีต) และ schema Supabase รุ่นแรกของโปรเจกต์ (ลบออกแล้ว ดูได้ใน git history)
+ออกแบบจากไฟล์ `Piyachart54_PreTrip_PPE_Admin_BI_v2.xlsx` (7 ชีต)
 
 | ส่วน | บริการ Cloudflare | หน้าที่ |
 |---|---|---|
@@ -313,16 +313,6 @@ erDiagram
 
 ---
 
-## 8. ความต่างจาก schema Supabase รุ่นแรก (ลบแล้ว) และสิ่งที่ฝั่งแอปต้องแก้
+## 8. ฝั่งแอป
 
-| เรื่อง | Supabase | D1 |
-|---|---|---|
-| ใบตรวจอ้างถึงรถด้วย | `plate` (text) | `vehicle_id` (FK) แต่ view ยังคืน `plate` เหมือนเดิม |
-| Supabase RPC `save_*` | function ใน Postgres | `db.batch()` ใน Worker |
-| สิทธิ์การเข้าถึง | RLS + `auth.users` | ตาราง `users` + `sessions` + ตรวจใน Worker (login ด้วย id_user + รหัสผ่าน) |
-| รูปภาพ | Storage + signed URL | R2 + endpoint ของ Worker |
-| JSON ใน view | `jsonb` | TEXT → `JSON.parse` |
-| คอลัมน์ใหม่ | — | `declared_result`, `line_photo_sent`, `source`, `approved_*`, `remark`, `requires_ppe`, `active_from/to`, `non_working_days`, `audit_log` |
-| ผลรวมของรถ | ไม่มีข้อไหนเป็น 2 ถือว่าผ่าน | ต้องกรอกครบด้วยจึงจะผ่าน (ตาม Excel) |
-
-ฝั่งแอปใช้ `src/lib/api.cloudflare.ts` (เรียก `/api/*`) มี function ชุดเดียวกับ `api.mock.ts` · ตัวสลับอยู่ที่ `src/lib/api.ts` ตามค่า `VITE_BACKEND`
+ฝั่งแอปใช้ `src/lib/api.cloudflare.ts` (เรียก `/api/*`) มี function ชุดเดียวกับ `api.mock.ts` (โหมดทดสอบ) · ตัวสลับอยู่ที่ `src/lib/api.ts` ตามค่า `VITE_BACKEND`

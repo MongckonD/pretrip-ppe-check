@@ -23,6 +23,8 @@ import { join } from 'node:path';
 
 const PORT = 8787;
 const BASE = `http://127.0.0.1:${PORT}`;
+/** SWITCHES_OFF=1 → the Worker runs like the live site: PPE team photo and ถึงสาขา switched off */
+const SWITCHES_OFF = process.env.SWITCHES_OFF === '1';
 
 // the local Worker drops idle keep-alive sockets while a slow `wrangler d1 execute` runs between requests;
 // fetch then fails at once with ECONNRESET before the request reaches the Worker, so send it again once
@@ -77,7 +79,8 @@ function portInUse(port) {
 let worker = null;
 function startWorker() {
   return new Promise((resolve, reject) => {
-    worker = spawn(win ? 'npx.cmd' : 'npx', ['wrangler', 'dev', '--port', String(PORT), '--local-upstream', `127.0.0.1:${PORT}`, '--upstream-protocol', 'http'], { shell: win, stdio: ['ignore', 'pipe', 'pipe'] });
+    worker = spawn(win ? 'npx.cmd' : 'npx', ['wrangler', 'dev', '--port', String(PORT), '--local-upstream', `127.0.0.1:${PORT}`, '--upstream-protocol', 'http',
+      ...(SWITCHES_OFF ? ['--var', 'FEATURE_PPE_PHOTO:0', '--var', 'FEATURE_BRANCH_ARRIVAL:0'] : [])], { shell: win, stdio: ['ignore', 'pipe', 'pipe'] });
     const timer = setTimeout(() => reject(new Error('wrangler dev did not start within 90 s')), 90_000);
     // WORKER_LOG=<file>: keep the local Worker's output (for a crash during the tests)
     const log = process.env.WORKER_LOG;
@@ -749,6 +752,14 @@ async function ppePhotoTests(staffToken) {
   if (had || hadPhoto) { check('PPE photo tests skipped (PPE already saved today in this database)', true); return; }
   created.ppe = true;
   const code = sql(`SELECT code FROM ppe_items WHERE active = 1 ORDER BY sort_order LIMIT 1`)[0]?.code;
+  if (SWITCHES_OFF) {
+    // switched off (live): PPE saves without a team photo, a photo sent anyway is ignored
+    let r = await staff('POST', '/api/ppe-inspections', { date: TODAY, plate: '70 1234', inspector: 'EMP01', rows: { EMP01: { [code]: 1 } } });
+    check('switch off: PPE saves without a team photo', r.st === 200, r);
+    r = await staff('POST', '/api/ppe-inspections', { date: TODAY, plate: '70 1234', inspector: 'EMP01', rows: { EMP01: { [code]: 1 } }, photo: `2026-12/${TODAY}/x_ppe_1.jpg` });
+    check('switch off: a photo sent anyway is ignored (no row)', r.st === 200 && !sql(`SELECT 1 AS x FROM ppe_team_photos WHERE inspect_date = ${q(TODAY)}`).length, r);
+    return;
+  }
   const jpg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 16, 74, 70, 73, 70, 0, 1, 0xff, 0xd9]);
   const up = async (slot) => {
     const r = await fetch(`${BASE}/api/photos?date=${TODAY}&plate=${encodeURIComponent('70 1234')}&slot=${slot}`, {
@@ -829,6 +840,13 @@ async function arriveTests(admin, staffToken, otherToken) {
   const trip = sql(`SELECT id FROM trip_activities WHERE activity_date = ${q(TODAY)} AND vehicle_id = (SELECT id FROM vehicles WHERE plate = '70 1234')`)[0];
   if (!trip) { check('a work day exists for the arrival tests', false, 'no trip for 70 1234 today'); return; }
   const path = `/api/trip-activities/${trip.id}/arrive`;
+  if (SWITCHES_OFF) {
+    const r = await staff('POST', path);
+    check('switch off: the ถึงสาขา API answers 404', r.st === 404, r);
+    const g = await admin('GET', `/api/admin/store-log?from=${TODAY}&to=${TODAY}`);
+    check('switch off: the admin store log says arrive = false', g.st === 200 && g.j?.arrive === false, g.j?.arrive);
+    return;
+  }
   if (sql(`SELECT 1 AS x FROM trip_branch_arrivals WHERE trip_activity_id = ${q(trip.id)}`).length) { check('no arrival left from before (skipped: a real stamp exists today)', true); return; }
   let r = await staff('GET', path);
   check('no arrival yet → null', r.st === 200 && r.j?.arrive === null, r);
@@ -874,7 +892,7 @@ async function storeLogTests(admin, staff) {
   const stamp = trip && sql(`SELECT handed_at FROM trip_money_handovers WHERE trip_activity_id = ${q(trip.id)}`)[0];
   check('the money stamp of that day is shown', !stamp || day?.money?.handed_at === stamp.handed_at, day?.money);
   const arr = trip && sql(`SELECT arrived_at FROM trip_branch_arrivals WHERE trip_activity_id = ${q(trip.id)}`)[0];
-  check('the branch arrival of that day is shown', !!day && 'arrive' in day && (!arr || day.arrive?.arrived_at === arr.arrived_at), day?.arrive);
+  check('the branch arrival of that day is shown', !!day && 'arrive' in day && (!arr || day.arrive?.arrived_at === arr.arrived_at) && r.j?.arrive === !SWITCHES_OFF, day?.arrive);
   if (trip && !created.trips.includes(trip.id)) sql(`DELETE FROM trip_branch_arrivals WHERE trip_activity_id = ${q(trip.id)}`);
   r = await admin('GET', '/api/admin/store-log?from=2000-01-01&to=2000-01-31');
   check('a range with no work → empty list', r.st === 200 && Array.isArray(r.j?.days) && r.j.days.length === 0, r);

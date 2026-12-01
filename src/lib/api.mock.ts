@@ -12,6 +12,7 @@ import type {
 import { licenseStatus, type DriverLicense, type LicenseForm, type LicenseInfo, type LicenseRow } from './license';
 import { AREA_TYPES, CHECK_ITEMS, PHOTO_SLOTS, PPE_ITEMS, ROLES } from './seed';
 import { monthRange, pad2, photoStatus, today } from './utils';
+import { FEATURES } from './features';
 
 /* ---------- row shapes (= the tables) ---------- */
 interface VehRow {
@@ -433,7 +434,7 @@ export async function adminStoreLog(from: string, to: string): Promise<StoreLogR
     if (!days.has(k)) days.set(k, { date: r.date, plate: r.plate, trip_id: null, dman: '', work_started_at: null, work_ended_at: null, arrive: null, money: null, stores: [] });
     days.get(k)!.stores.push(await spOut(r));
   }
-  return { from, to, money: true, days: [...days.values()].sort((a, b) => b.date.localeCompare(a.date) || a.plate.localeCompare(b.plate, 'th')) };
+  return { from, to, money: true, arrive: FEATURES.branchArrival, days: [...days.values()].sort((a, b) => b.date.localeCompare(a.date) || a.plate.localeCompare(b.plate, 'th')) };
 }
 /** change one of today's stores (test mode) */
 async function spChange(id: string, fn: (r: SpRow) => Promise<void> | void, allowCancelled = false): Promise<StorePhoto> {
@@ -555,7 +556,7 @@ export async function savePpeInspections(f: PpeForm) {
   await tick();
   const photos = ppePhotos();
   const pk = `${f.date}|${f.plate.trim()}`;
-  if (!f.photo && !photos[pk]) throw new Error('ถ่ายรูปทีมก่อนบันทึก PPE');
+  if (FEATURES.ppePhoto && !f.photo && !photos[pk]) throw new Error('ถ่ายรูปทีมก่อนบันทึก PPE');
   if (f.photo) { photos[pk] = f.photo; try { localStorage.setItem(PPE_PHOTO_KEY, JSON.stringify(photos)); } catch { /* memory only */ } }
   const db = load();
   let n = 0;

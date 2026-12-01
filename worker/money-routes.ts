@@ -94,6 +94,11 @@ export async function undoMoneyHandover({ env, actor, params }: Ctx) {
 }
 
 /* ---------------- ถึงสาขา (trip_branch_arrivals, migration 0036) ---------------- */
+function requireArrival(env: Env) {
+  requireFeature(env);
+  if (env.FEATURE_BRANCH_ARRIVAL !== '1') throw notFound('ไม่พบ API นี้');
+}
+
 async function readArrival(env: Env, tripId: string) {
   const r = await env.DB.prepare(
     `SELECT a.arrived_at, a.arrived_by, coalesce(nullif(u.display_name, ''), e.name) AS by_name
@@ -106,13 +111,13 @@ async function readArrival(env: Env, tripId: string) {
 }
 
 export async function getBranchArrival({ env, actor, params }: Ctx) {
-  requireFeature(env);
+  requireArrival(env);
   const t = await tripCtx(env, actor, params[0], false);
   return json({ arrive: await readArrival(env, t.id) });
 }
 
 export async function stampBranchArrival({ env, actor, params }: Ctx) {
-  requireFeature(env);
+  requireArrival(env);
   const t = await tripCtx(env, actor, params[0], true);
   const now = new Date().toISOString();
   const res = await env.DB.prepare(
@@ -128,7 +133,7 @@ export async function stampBranchArrival({ env, actor, params }: Ctx) {
 }
 
 export async function undoBranchArrival({ env, actor, params }: Ctx) {
-  requireFeature(env);
+  requireArrival(env);
   const t = await tripCtx(env, actor, params[0], true);
   const cur = await readArrival(env, t.id);
   if (!cur) throw notFound('ยังไม่ได้บันทึกเวลาถึงสาขา');
