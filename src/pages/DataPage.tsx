@@ -15,7 +15,7 @@ import { useEffect, useState } from 'react';
 import { useMaster, type MasterCtx } from '../components/MasterContext';
 import { RefreshButton } from '../components/RefreshButton';
 import { adminStoreLog, listPpeInspections, listStoreVisitReport, listTripActivities, listVehicleInspections } from '../lib/api';
-import { activeStores, cancelText, storeMin, tm, travelMin, travelNote } from '../lib/storeLog';
+import { activeStores, cancelText, storeMin, tm, travelMin } from '../lib/storeLog';
 import { FEATURES } from '../lib/features';
 import { hhmm, storeTypeName, type StoreType } from '../lib/storeVisit';
 import type { PpeInspection, StoreEquipSlot, StoreLogReport, StoreVisitReportRow, TripActivity, VehicleInspection } from '../lib/types';
@@ -24,21 +24,25 @@ import { PHOTO_STATUS, downloadText, errMsg, pad2, toCsv } from '../lib/utils';
 type Cell = string | number;
 interface Table { head: string[]; rows: Cell[][]; codeFrom: number; codeTo: number }
 
+/** who saved the check last, only when it is not the person who saved it first */
+const editedBy = (r: VehicleInspection) => (r.updated_by && r.updated_by !== r.created_by ? r.updated_by_name ?? '' : '');
+
 function vehicleTable(V: VehicleInspection[], m: MasterCtx): Table {
   const items = m.checkItems.filter((i) => i.active);
-  const head = ['วันที่', 'เดือน (yyyy-mm)', 'รหัส D-Man', 'ชื่อ D-Man', 'Helper 1', 'Helper 2', 'ทะเบียนรถ', 'เลขไมล์',
+  const head = ['วันที่', 'เดือน (yyyy-mm)', 'รหัส D-Man', 'ชื่อ D-Man', 'Helper 1', 'Helper 2', 'บันทึกโดย', 'แก้ไขล่าสุดโดย', 'ทะเบียนรถ', 'เลขไมล์',
     'เวลาตรวจ', 'ส่งภาพเข้าระบบ', 'ผลตรวจ 1/2', 'ข้อบกพร่อง/หมายเหตุ',
     ...items.map((i) => `${pad2(i.item_no)} ${i.name}`),
     'จำนวนผ่าน', 'จำนวนไม่ผ่าน', 'จำนวนไม่เกี่ยวข้อง', 'จำนวนกรอก', 'ความครบถ้วน'];
   const rows = V.map((r) => [
     r.inspect_date, r.month, m.codeOf(r.dman_id), m.nameOf(r.dman_id),
     r.helper1_id ? m.nameOf(r.helper1_id) : '', r.helper2_id ? m.nameOf(r.helper2_id) : '',
+    r.created_by_name ?? '', editedBy(r),
     r.plate, r.mileage ?? '', (r.inspect_time ?? '').slice(0, 5), PHOTO_STATUS[r.photo_status],
     r.overall_result ?? '', r.note,
     ...items.map((i) => r.results?.[String(i.item_no)] ?? ''),
     r.pass_count, r.fail_count, r.na_count, r.filled_count, r.filled_count >= items.length ? 'ครบ' : 'ไม่ครบ',
   ]);
-  return { head, rows, codeFrom: 12, codeTo: 12 + items.length };
+  return { head, rows, codeFrom: 14, codeTo: 14 + items.length };
 }
 
 function ppeTable(P: PpeInspection[], m: MasterCtx): Table {
@@ -124,11 +128,11 @@ const byDayPlate = (r: StoreLogReport) => [...r.days].sort((a, b) => a.date.loca
 
 /** 1 row = 1 store: arrival, travel time to it, time inside, type, cases, photos */
 function storeLogTable(r: StoreLogReport): Table {
-  const head = ['วันที่', 'เดือน', 'ทะเบียนรถ', 'ชื่อ D-Man', 'เริ่มงาน', 'ร้านที่', 'สถานะร้าน', 'เหตุผลที่ยกเลิก', 'เวลาถึงร้าน (รูปหน้าร้าน)', 'เริ่มจับเวลา', 'หยุดจับเวลา',
-    'เวลาเดินทางมาร้านนี้ (นาที)', 'เดินทางนับจาก', 'เวลาในร้าน (นาที)', 'ประเภทร้าน', 'ลังที่ต้องส่ง', 'รูปหน้าร้าน', ...EQUIP.map((x) => `รูป ${x.name}`), 'เพิ่มร้านโดย'];
+  const head = ['วันที่', 'เดือน', 'ทะเบียนรถ', 'ชื่อ D-Man', 'เริ่มงาน', 'ร้านที่', 'สถานะร้าน', 'เหตุผลที่ยกเลิก', 'เวลาถึงร้าน', 'เริ่มจับเวลา', 'หยุดจับเวลา',
+    'เวลาเดินทางมาร้านนี้ (นาที)', 'เวลาในร้าน (นาที)', 'ประเภทร้าน', 'ลังที่ต้องส่ง', 'รูปหน้าร้าน', ...EQUIP.map((x) => `รูป ${x.name}`), 'เพิ่มร้านโดย'];
   const rows = byDayPlate(r).flatMap((d) => d.stores.map((s, i) => [
     d.date, d.date.slice(0, 7), d.plate, d.dman, tm(d.work_started_at), i + 1, s.cancel ? 'ยกเลิก' : 'ส่ง', s.cancel ? cancelText(s.cancel) : '', s.time, tm(s.started_at), tm(s.ended_at),
-    min1(travelMin(d, i)), travelNote(d, i), min1(storeMin(s)), s.store_type ? storeTypeName(s.store_type as StoreType) : '', s.cases ?? '',
+    min1(travelMin(d, i)), min1(storeMin(s)), s.store_type ? storeTypeName(s.store_type as StoreType) : '', s.cases ?? '',
     s.url ? 'มี' : '', ...EQUIP.map((x) => (s.equipment[x.slot] ? 'มี' : '')), s.by,
   ]));
   return { head, rows, codeFrom: -1, codeTo: -1 };
@@ -136,10 +140,10 @@ function storeLogTable(r: StoreLogReport): Table {
 
 /** 1 row = 1 vehicle / day: work times, number of stores, money handed over at the branch */
 function moneyTable(r: StoreLogReport): Table {
-  const head = ['วันที่', 'เดือน', 'ทะเบียนรถ', 'ชื่อ D-Man', 'เริ่มงาน', 'จบงาน', 'จำนวนร้านที่ส่ง', 'ร้านที่ยกเลิก', 'ลังรวม', 'ส่งมอบเงิน', 'ส่งมอบเงิน บันทึกโดย'];
+  const head = ['วันที่', 'เดือน', 'ทะเบียนรถ', 'ชื่อ D-Man', 'เริ่มงาน', 'จบงาน', 'จำนวนร้านที่ส่ง', 'ร้านที่ยกเลิก', 'ลังรวม', 'ถึงสาขา', 'ถึงสาขา บันทึกโดย', 'ส่งมอบเงิน', 'ส่งมอบเงิน บันทึกโดย'];
   const rows = byDayPlate(r).map((d) => [
     d.date, d.date.slice(0, 7), d.plate, d.dman, tm(d.work_started_at), tm(d.work_ended_at), activeStores(d.stores).length, d.stores.length - activeStores(d.stores).length,
-    activeStores(d.stores).reduce((n, s) => n + (s.cases ?? 0), 0), d.money?.time ?? '', d.money?.by ?? '',
+    activeStores(d.stores).reduce((n, s) => n + (s.cases ?? 0), 0), d.arrive?.time ?? '', d.arrive?.by ?? '', d.money?.time ?? '', d.money?.by ?? '',
   ]);
   return { head, rows, codeFrom: -1, codeTo: -1 };
 }
@@ -201,7 +205,7 @@ function useTabData(tab: Tab, month: string, reloadKey: number) {
         const r = await adminStoreLog(`${month}-01`, lastDay(month));
         return [
           { table: storeLogTable(r) },
-          ...(r.money ? [{ key: 'storelog-money', title: 'เวลาส่งมอบเงินที่สาขา', note: '1 แถว = รถ 1 คัน / วัน', table: moneyTable(r) }] : []),
+          ...(r.money ? [{ key: 'storelog-money', title: 'เวลาถึงสาขา / ส่งมอบเงิน', note: '1 แถว = รถ 1 คัน / วัน', table: moneyTable(r) }] : []),
         ];
       }
       return [{ table: storeTable(await listStoreVisitReport(`${month}-01`, lastDay(month))) }];

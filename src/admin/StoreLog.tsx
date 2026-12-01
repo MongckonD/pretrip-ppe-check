@@ -10,11 +10,11 @@
  */
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import { ComboText } from '../components/Fields';
-import { BoxIcon, CameraIcon, CheckCircleIcon, SearchIcon, StoreIcon, TimerIcon, TruckIcon } from '../components/Icons';
+import { BoxIcon, CameraIcon, CheckCircleIcon, SearchIcon, StoreIcon, TruckIcon } from '../components/Icons';
 import { Lightbox, type LightboxPhoto } from '../components/Lightbox';
 import { useMaster } from '../components/MasterContext';
 import { adminStoreLog } from '../lib/api';
-import { activeStores, cancelText, storeMin, tm, travelMin, travelNote } from '../lib/storeLog';
+import { activeStores, cancelText, storeMin, tm, travelMin } from '../lib/storeLog';
 import { storeTypeName, type StoreType } from '../lib/storeVisit';
 import type { StoreEquipSlot, StoreLogDay, StoreLogReport, StorePhoto } from '../lib/types';
 import { downloadText, errMsg, toCsv, today } from '../lib/utils';
@@ -35,6 +35,12 @@ const monthEnd = (iso: string) => { const d = new Date(iso.slice(0, 8) + '01T00:
 const minOf = (a: string, b: string) => (a < b ? a : b);
 const t = tm;
 const minText = (m: number | null) => (m == null ? '–' : `${m.toFixed(1)} นาที`);
+/** time in the store as whole minutes + seconds: 0.1 → "0 นาที 6 วินาที" */
+const minSecText = (m: number | null) => {
+  if (m == null) return '–';
+  const sec = Math.round(m * 60);
+  return `${Math.floor(sec / 60)} นาที ${sec % 60} วินาที`;
+};
 /** cases of the stores that were not cancelled */
 const casesOf = (d: StoreLogDay) => activeStores(d.stores).reduce((n, s) => n + (s.cases ?? 0), 0);
 const cancelledOf = (d: StoreLogDay) => d.stores.length - activeStores(d.stores).length;
@@ -125,13 +131,11 @@ function Cards({ days, money }: { days: StoreLogDay[]; money: boolean }) {
   const all = days.flatMap((d) => d.stores);
   const stores = activeStores(all); // cancelled stores are left out of the averages / cases / photos
   const cancelled = all.length - stores.length;
-  const mins = stores.map(storeMin).filter((m): m is number => m != null);
   const cases = stores.reduce((n, s) => n + (s.cases ?? 0), 0);
   const fullPhotos = stores.filter((s) => SLOTS.every((x) => s.equipment[x.slot])).length;
   const cards = [
     { icon: <TruckIcon />, label: 'รถที่ทำงาน (คัน-วัน)', value: String(days.length), tone: 'all' },
     { icon: <StoreIcon />, label: cancelled ? `ร้านที่ส่ง (ยกเลิก ${cancelled})` : 'ร้านทั้งหมด', value: String(stores.length), tone: 'all' },
-    { icon: <TimerIcon />, label: 'เวลาเฉลี่ยในร้าน (นาที)', value: mins.length ? (mins.reduce((a, b) => a + b, 0) / mins.length).toFixed(1) : '–', tone: 'time' },
     { icon: <BoxIcon />, label: 'ลังที่ต้องส่งรวม', value: cases.toLocaleString('th-TH'), tone: 'wait' },
     { icon: <CameraIcon />, label: 'รูปอุปกรณ์ครบ 4 รูป (ร้าน)', value: `${fullPhotos}/${stores.length}`, tone: 'pass' },
     ...(money ? [{ icon: <CheckCircleIcon />, label: 'ส่งมอบเงินแล้ว (คัน-วัน)', value: `${days.filter((d) => d.money).length}/${days.length}`, tone: 'pass' }] : []),
@@ -161,21 +165,21 @@ function DayTable({ days, money, from, to }: { days: StoreLogDay[]; money: boole
   const p = Math.min(page, pages - 1);
   const shown = days.slice(p * PAGE_SIZE, (p + 1) * PAGE_SIZE);
   const keyOf = (d: StoreLogDay) => `${d.date}|${d.plate}`;
-  const cols = money ? 9 : 8;
+  const cols = money ? 10 : 8;
 
   function csv() {
     const head = ['วันที่', 'ทะเบียนรถ', 'D-Man', 'เริ่มงาน', 'จบงาน',
-      'ร้านที่', 'สถานะร้าน', 'เหตุผลที่ยกเลิก', 'เวลาถึงร้าน (ถ่ายรูปหน้าร้าน)', 'เริ่มจับเวลา', 'หยุดจับเวลา', 'เวลาเดินทางมาร้านนี้ (นาที)', 'เดินทางนับจาก', 'เวลาในร้าน (นาที)', 'ประเภทร้าน', 'ลังที่ต้องส่ง',
-      'รูปหน้าร้าน', ...SLOTS.map((x) => `รูป ${x.name}`), 'เพิ่มร้านโดย', ...(money ? ['ส่งมอบเงิน', 'ส่งมอบเงิน บันทึกโดย'] : [])];
+      'ร้านที่', 'สถานะร้าน', 'เหตุผลที่ยกเลิก', 'เวลาถึงร้าน', 'เริ่มจับเวลา', 'หยุดจับเวลา', 'เวลาเดินทางมาร้านนี้ (นาที)', 'เวลาในร้าน (นาที)', 'ประเภทร้าน', 'ลังที่ต้องส่ง',
+      'รูปหน้าร้าน', ...SLOTS.map((x) => `รูป ${x.name}`), 'เพิ่มร้านโดย', ...(money ? ['ถึงสาขา', 'ถึงสาขา บันทึกโดย', 'ส่งมอบเงิน', 'ส่งมอบเงิน บันทึกโดย'] : [])];
     const rows: (string | number)[][] = [];
     for (const d of days) {
       const dayCols = [mdy(d.date), d.plate, d.dman, t(d.work_started_at), t(d.work_ended_at)];
-      const moneyCols = money ? [d.money?.time ?? '', d.money?.by ?? ''] : [];
-      if (!d.stores.length) { rows.push([...dayCols, '', '', '', '', '', '', '', '', '', '', '', '', ...SLOTS.map(() => ''), '', ...moneyCols]); continue; }
+      const moneyCols = money ? [d.arrive?.time ?? '', d.arrive?.by ?? '', d.money?.time ?? '', d.money?.by ?? ''] : [];
+      if (!d.stores.length) { rows.push([...dayCols, '', '', '', '', '', '', '', '', '', '', '', ...SLOTS.map(() => ''), '', ...moneyCols]); continue; }
       d.stores.forEach((s, i) => {
         const m = storeMin(s);
         const tr = travelMin(d, i);
-        rows.push([...dayCols, i + 1, s.cancel ? 'ยกเลิก' : 'ส่ง', s.cancel ? cancelText(s.cancel) : '', s.time, t(s.started_at), t(s.ended_at), tr == null ? '' : tr.toFixed(1), travelNote(d, i), m == null ? '' : m.toFixed(1),
+        rows.push([...dayCols, i + 1, s.cancel ? 'ยกเลิก' : 'ส่ง', s.cancel ? cancelText(s.cancel) : '', s.time, t(s.started_at), t(s.ended_at), tr == null ? '' : tr.toFixed(1), m == null ? '' : m.toFixed(1),
           s.store_type ? storeTypeName(s.store_type as StoreType) : '', s.cases ?? '', s.url ? 'มี' : '', ...SLOTS.map((x) => (s.equipment[x.slot] ? 'มี' : '')), s.by, ...moneyCols]);
       });
     }
@@ -209,7 +213,7 @@ function DayTable({ days, money, from, to }: { days: StoreLogDay[]; money: boole
             <thead>
               <tr>
                 <th>วันที่</th><th>ทะเบียนรถ</th><th>D-Man</th><th className="num">เริ่มงาน</th><th className="num">จบงาน</th>
-                <th className="num">ร้าน</th><th className="num">ลัง</th>{money && <th className="num">ส่งมอบเงิน</th>}<th />
+                <th className="num">ร้าน</th><th className="num">ลัง</th>{money && <th className="num">ถึงสาขา</th>}{money && <th className="num">ส่งมอบเงิน</th>}<th />
               </tr>
             </thead>
             <tbody>
@@ -226,6 +230,7 @@ function DayTable({ days, money, from, to }: { days: StoreLogDay[]; money: boole
                       <td className="num">{d.work_ended_at ? t(d.work_ended_at) : d.work_started_at ? <span className="pill w">ยังทำงาน</span> : '–'}</td>
                       <td className="num">{d.stores.length - cancelledOf(d)}{cancelledOf(d) > 0 && <span className="note"> · ยกเลิก {cancelledOf(d)}</span>}</td>
                       <td className="num">{casesOf(d) ? casesOf(d).toLocaleString('th-TH') : '–'}</td>
+                      {money && <td className="num">{d.arrive ? <span title={`บันทึกโดย ${d.arrive.by}`}>{d.arrive.time}</span> : <span className="note">ยังไม่กด</span>}</td>}
                       {money && <td className="num">{d.money ? <span title={`บันทึกโดย ${d.money.by}`}>{d.money.time}</span> : <span className="note">ยังไม่กด</span>}</td>}
                       <td>
                         <button type="button" className="btn ghost sm" disabled={!d.stores.length} aria-expanded={isOpen}
@@ -245,9 +250,11 @@ function DayTable({ days, money, from, to }: { days: StoreLogDay[]; money: boole
                                 <div className="slg-info">
                                   <b>ร้านที่ {i + 1}</b>
                                   {s.cancel && <span className="slg-cancel">ยกเลิก · {cancelText(s.cancel)} · {s.cancel.time} น. โดย {s.cancel.by}</span>}
-                                  <span>ถึงร้าน <b className="mono">{s.time} น.</b> · โดย {s.by}</span>
-                                  <span className="slg-travel">เดินทางมา <b>{minText(travelMin(d, i))}</b></span>
-                                  <span>ในร้าน {timerText(s)} · <b>{minText(storeMin(s))}</b></span>
+                                  <dl className="slg-times">
+                                    <dt>ถึงร้าน</dt><dd><b className="mono">{s.time} น.</b><small>โดย {s.by}</small></dd>
+                                    <dt>เดินทางมา</dt><dd className="travel"><b>{minText(travelMin(d, i))}</b></dd>
+                                    <dt>ในร้าน</dt><dd className="instore"><b>{minSecText(storeMin(s))}</b><small>{timerText(s)}</small></dd>
+                                  </dl>
                                   <span>ประเภท {s.store_type ? storeTypeName(s.store_type as StoreType) : '–'} · ลัง {s.cases ?? '–'}</span>
                                 </div>
                                 <div className="slg-equip">

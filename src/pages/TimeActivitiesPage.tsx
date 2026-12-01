@@ -9,7 +9,7 @@
  */
 import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import { ConfirmButton } from '../components/ConfirmButton';
-import { MoneyHandover } from '../components/MoneyHandover';
+import { BranchArrival, MoneyHandover } from '../components/MoneyHandover';
 import { FEATURES } from '../lib/features';
 import { RefreshButton } from '../components/RefreshButton';
 import { ReadOnlyField, thaiDay, useNow } from '../components/Fields';
@@ -176,6 +176,7 @@ export function TimeActivitiesPage({ sub, goVehicle }: { sub: 'work' | 'store'; 
       </section>
 
       {/* box 3: time stamp when the money is handed over at the branch (staging only for now) */}
+      {FEATURES.moneyHandover && <BranchArrival trip={trip} />}
       {FEATURES.moneyHandover && <MoneyHandover trip={trip} />}
       </>)}
     </>

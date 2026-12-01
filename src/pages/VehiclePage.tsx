@@ -1,5 +1,5 @@
 import { isMyCheck } from '../components/TodayChecks';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { notifyVehicleCheckChanged } from '../components/CheckStatus';
 import { useMe } from '../components/Auth';
 import { useMaster } from '../components/MasterContext';
@@ -117,18 +117,25 @@ export function VehiclePage({ goPpe }: { goPpe?: () => void }) {
 function VehicleForm({ onSaved: setSummary, initial, onCancelEdit }: {
   onSaved: (r: VehicleInspection | null) => void; initial?: VehicleForm; onCancelEdit?: () => void;
 }) {
-  const { checkItems, photoSlots } = useMaster();
+  const { checkItems, photoSlots, activeEmployees } = useMaster();
   const toast = useToast();
   const items = checkItems.filter((i) => i.active);
   const total = items.length;
 
   const me = useMe();
+  // a new check starts with the logged-in person as D-Man (can still be changed)
+  const mine = me?.employee_id && activeEmployees.some((e) => e.id === me.employee_id) ? me.employee_id : '';
   const dKey = draftKey(me?.id, initial?.id);
   // what was filled in before leaving the tab comes back (photos already uploaded included)
   const [restored] = useState(() => readDraft(dKey));
-  const [f, setF] = useState<VehicleForm>(() => restored?.f ?? initial ?? blankForm());
+  const [f, setF] = useState<VehicleForm>(() => restored?.f ?? initial ?? blankForm({ dman: mine }));
   // today's records: not shown on this page, only used to warn before replacing a plate's earlier check
   const [records, setRecords] = useState<VehicleInspection[]>([]);
+  // people already in another vehicle's team that day: not offered in the team pickers
+  const busy = useMemo(() => records
+    .filter((r) => r.id !== f.id && r.plate !== f.plate.trim())
+    .flatMap((r) => [r.dman_id, r.helper1_id, r.helper2_id])
+    .filter((x): x is string => !!x), [records, f.id, f.plate]);
   const [saving, setSaving] = useState(false);
   // this plate already has today's check: the first press of "บันทึก" warns, the second one replaces it (no pop-up)
   const [replaceOk, setReplaceOk] = useState('');
@@ -140,14 +147,18 @@ function VehicleForm({ onSaved: setSummary, initial, onCancelEdit }: {
   const sent = useRef(false); // after sending, the draft is gone for good
   useEffect(() => {
     if (sent.current) return;
-    writeDraft(dKey, initial || hasInput(f) ? { f, fresh: [...fresh] } : null);
-  }, [dKey, f, fresh, initial]);
+    writeDraft(dKey, initial || hasInput(f.dman === mine ? { ...f, dman: '' } : f) ? { f, fresh: [...fresh] } : null);
+  }, [dKey, f, fresh, initial, mine]);
+  // employee list loads after the page: fill D-Man once it is known, if the new form has none yet
+  useEffect(() => {
+    if (mine && !initial && !restored) setF((x) => (x.dman || x.h1 === mine || x.h2 === mine ? x : { ...x, dman: mine }));
+  }, [mine, initial, restored]);
 
   /** start over: drop what was filled in (photos uploaded in this form are removed) */
   function clearForm() {
     if (fresh.size) removePhotos([...fresh]).catch(() => {});
     setFresh(new Set());
-    setF(initial ?? blankForm());
+    setF(initial ?? blankForm({ dman: mine }));
   }
 
   const reload = useCallback(async () => {
@@ -244,6 +255,7 @@ function VehicleForm({ onSaved: setSummary, initial, onCancelEdit }: {
   async function save() {
     if (!f.dman || !f.plate.trim()) return toast('เลือก D-Man และทะเบียนรถก่อน');
     const crew = [f.dman, f.h1, f.h2].filter(Boolean);
+    if (me && me.role !== 'admin' && !(me.employee_id && crew.includes(me.employee_id))) return toast('คุณต้องเป็น D-Man หรือ Helper ของรถคันนี้');
     if (new Set(crew).size !== crew.length) return toast('D-Man และ Helper ต้องเป็นคนละคนกัน');
     // the mileage every time; every item answered (first send and every fix)
     if (!f.mileage.trim()) { document.getElementById('v-mileage')?.focus(); return toast('กรอกเลขไมล์ก่อนส่ง'); }
@@ -300,9 +312,9 @@ function VehicleForm({ onSaved: setSummary, initial, onCancelEdit }: {
         </div>
         <div className="field-group">ทีมงาน</div>
         <div className="fields c3 team">
-          <label>D-Man<EmployeeSelect value={f.dman} onChange={(v) => set('dman', v)} blank="เลือกผู้ตรวจ" exclude={[f.h1, f.h2]} /></label>
-          <label>Helper 1<EmployeeSelect value={f.h1} onChange={(v) => set('h1', v)} blank="ไม่มี" exclude={[f.dman, f.h2]} /></label>
-          <label>Helper 2<EmployeeSelect value={f.h2} onChange={(v) => set('h2', v)} blank="ไม่มี" exclude={[f.dman, f.h1]} /></label>
+          <label>D-Man<EmployeeSelect value={f.dman} onChange={(v) => set('dman', v)} blank="เลือกผู้ตรวจ" exclude={[f.h1, f.h2, ...busy]} /></label>
+          <label>Helper 1<EmployeeSelect value={f.h1} onChange={(v) => set('h1', v)} blank="ไม่มี" exclude={[f.dman, f.h2, ...busy]} /></label>
+          <label>Helper 2<EmployeeSelect value={f.h2} onChange={(v) => set('h2', v)} blank="ไม่มี" exclude={[f.dman, f.h1, ...busy]} /></label>
         </div>
       </div>
 

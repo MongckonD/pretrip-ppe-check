@@ -10,6 +10,9 @@
  *   - only today's work day; the work must have been started ("เริ่มการทำงาน") — it may already be ended
  *   - the time is the server's, never the phone's
  * Hidden unless the Worker var FEATURE_MONEY_HANDOVER is "1" (every route answers 404 otherwise).
+ *
+ * "ถึงสาขา" (trip_branch_arrivals, migration 0036): the same stamp for the time the team arrived at the branch,
+ *   GET / POST / DELETE /api/trip-activities/:id/arrive  → { arrive: { arrived_at, time, by } | null }
  */
 import { requireStaff, type Actor } from './auth';
 import { bad, conflict, json, notFound } from './http';
@@ -88,4 +91,50 @@ export async function undoMoneyHandover({ env, actor, params }: Ctx) {
     audit(env, actor, 'delete', 'trip_money_handovers', t.id, { handed_at: cur.handed_at }),
   ]);
   return json({ money: null });
+}
+
+/* ---------------- ถึงสาขา (trip_branch_arrivals, migration 0036) ---------------- */
+async function readArrival(env: Env, tripId: string) {
+  const r = await env.DB.prepare(
+    `SELECT a.arrived_at, a.arrived_by, coalesce(nullif(u.display_name, ''), e.name) AS by_name
+       FROM trip_branch_arrivals a
+       LEFT JOIN users u ON u.id = a.arrived_by
+       LEFT JOIN employees e ON e.id = u.employee_id
+      WHERE a.trip_activity_id = ?1`,
+  ).bind(tripId).first<{ arrived_at: string; arrived_by: string | null; by_name: string | null }>();
+  return r ? { arrived_at: r.arrived_at, time: thaiTime(r.arrived_at), by: r.by_name || r.arrived_by || '' } : null;
+}
+
+export async function getBranchArrival({ env, actor, params }: Ctx) {
+  requireFeature(env);
+  const t = await tripCtx(env, actor, params[0], false);
+  return json({ arrive: await readArrival(env, t.id) });
+}
+
+export async function stampBranchArrival({ env, actor, params }: Ctx) {
+  requireFeature(env);
+  const t = await tripCtx(env, actor, params[0], true);
+  const now = new Date().toISOString();
+  const res = await env.DB.prepare(
+    `INSERT INTO trip_branch_arrivals (trip_activity_id, arrived_at, arrived_by) VALUES (?1, ?2, ?3)
+     ON CONFLICT (trip_activity_id) DO NOTHING`,
+  ).bind(t.id, now, actor.id).run();
+  if (!res.meta.changes) {
+    const cur = await readArrival(env, t.id);
+    throw conflict(`บันทึกเวลาถึงสาขาไปแล้วเมื่อ ${cur?.time ?? ''} น.`);
+  }
+  await audit(env, actor, 'create', 'trip_branch_arrivals', t.id, { arrived_at: now }).run();
+  return json({ arrive: await readArrival(env, t.id) });
+}
+
+export async function undoBranchArrival({ env, actor, params }: Ctx) {
+  requireFeature(env);
+  const t = await tripCtx(env, actor, params[0], true);
+  const cur = await readArrival(env, t.id);
+  if (!cur) throw notFound('ยังไม่ได้บันทึกเวลาถึงสาขา');
+  await env.DB.batch([
+    env.DB.prepare(`DELETE FROM trip_branch_arrivals WHERE trip_activity_id = ?1`).bind(t.id),
+    audit(env, actor, 'delete', 'trip_branch_arrivals', t.id, { arrived_at: cur.arrived_at }),
+  ]);
+  return json({ arrive: null });
 }

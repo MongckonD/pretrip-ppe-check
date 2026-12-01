@@ -7,7 +7,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ComboText } from '../components/Fields';
 import { useMaster } from '../components/MasterContext';
-import { listPpeInspections, listVehicleInspections } from '../lib/api';
+import { listPpeInspections, listVehicleInspections, signedUrls } from '../lib/api';
+import { Lightbox } from '../components/Lightbox';
 import type { PpeInspection, PpeResult, VehicleInspection } from '../lib/types';
 import { AlertIcon, CheckCircleIcon, HourglassIcon, ListIcon, PercentIcon, SearchIcon, UsersIcon } from '../components/Icons';
 import { downloadText, errMsg, toCsv, today } from '../lib/utils';
@@ -26,6 +27,8 @@ interface Row {
   key: string; date: string; empId: string; name: string; position: string;
   duty: string; plate: string; inspector: string; expected: boolean;
   results: Record<string, PpeResult>; result: Result;
+  /** รูปทีม PPE of that vehicle and day (photo path, '' = none) */
+  photo: string;
 }
 interface Filters { from: string; to: string; emp: string; plate: string; result: '' | Result; item: string }
 const todayFilters = (): Filters => ({ from: today(), to: today(), emp: '', plate: '', result: '', item: '' });
@@ -44,6 +47,11 @@ export function PpeReportPage() {
   const [error, setError] = useState('');
   const [msg, setMsg] = useState('');
   const [page, setPage] = useState(0);
+  const [zoom, setZoom] = useState<{ url: string; caption: string } | null>(null);
+  async function openPhoto(r: Row) {
+    const u = await signedUrls([r.photo]);
+    if (u[r.photo]) setZoom({ url: u[r.photo], caption: `รูปทีม · ${r.plate} · ${mdy(r.date)}` });
+  }
 
   const load = useCallback(async () => {
     const opts = { from: applied.from, to: applied.to };
@@ -76,6 +84,7 @@ export function PpeReportPage() {
         duty: c?.duty ?? 'ไม่อยู่ในทีมรถ', plate: c?.plate ?? p?.plate ?? '',
         inspector: p ? nameOf(p.inspector_id) : '', expected: !!c,
         results: p?.results ?? {}, result: resultOf(p),
+        photo: p?.team_photo ?? '',
       };
     }).sort((a, b) => b.date.localeCompare(a.date) || a.plate.localeCompare(b.plate, 'th') || a.duty.localeCompare(b.duty) || a.empId.localeCompare(b.empId));
   }, [data, employees, nameOf]);
@@ -191,7 +200,7 @@ export function PpeReportPage() {
                   <tr>
                     <th className="num">ลำดับ</th><th>วันที่</th><th>พนักงาน</th><th>หน้าที่</th><th>ทะเบียนรถ</th><th>ผู้ตรวจ</th>
                     {items.map((i) => <th key={i.code} className="c">{i.name}</th>)}
-                    <th>ผล</th>
+                    <th>ผล</th><th>รูปทีม</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -208,6 +217,7 @@ export function PpeReportPage() {
                         return <td key={it.code} className="c">{v === 1 ? <span className="vs-yes" title="มี">✓</span> : v === 2 ? <span className="vs-no" title="ไม่มี">✕</span> : <span className="note">–</span>}</td>;
                       })}
                       <td><span className={`pill ${RESULT[r.result].cls}`}>● {RESULT[r.result].text}</span></td>
+                      <td>{r.photo ? <button type="button" className="btn ghost sm" onClick={() => void openPhoto(r)}>ดูรูป</button> : <span className="note">–</span>}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -226,6 +236,7 @@ export function PpeReportPage() {
           )}
         </section>
       )}
+      {zoom && <Lightbox photos={[zoom]} start={0} onClose={() => setZoom(null)} />}
     </>
   );
 }
