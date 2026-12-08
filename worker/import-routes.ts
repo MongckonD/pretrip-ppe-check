@@ -57,7 +57,7 @@ export async function importEmployees({ env, actor, req }: Ctx) {
   const input = b.rows as InRow[];
   if (!input.length) throw bad('ไฟล์ไม่มีแถวข้อมูล');
   if (input.length > (commit ? IMPORT_CHUNK : MAX_ROWS)) {
-    throw bad(commit ? `นำเข้าได้ครั้งละไม่เกิน ${IMPORT_CHUNK} แถว` : `ไฟล์หนึ่งนำเข้าได้ไม่เกิน ${MAX_ROWS} แถว — แบ่งไฟล์ก่อน`);
+    throw bad(commit ? `นำเข้าได้ครั้งละไม่เกิน ${IMPORT_CHUNK} แถว` : `ไฟล์หนึ่งนำเข้าได้ไม่เกิน ${MAX_ROWS} แถว แบ่งไฟล์ก่อน`);
   }
 
   // current data: 3 small reads (employees · accounts · roles)
@@ -110,7 +110,7 @@ export async function importEmployees({ env, actor, req }: Ctx) {
       else {
         account = 'new';
         const id = accountIdFor(code);
-        if (accountIds.has(id)) { account = 'error'; errors.push('มีบัญชีภายในชื่อเดียวกันอยู่แล้ว — ติดต่อผู้พัฒนาระบบ'); }
+        if (accountIds.has(id)) { account = 'error'; errors.push('มีบัญชีภายในชื่อเดียวกันอยู่แล้ว ติดต่อผู้พัฒนาระบบ'); }
         // a first password (must be changed at first sign-in): simple allowed, e.g. 123456
         const p = pw ? firstPasswordProblem(pw) : null;
         if (p) { account = 'error'; errors.push(`รหัสผ่าน: ${p}`); }

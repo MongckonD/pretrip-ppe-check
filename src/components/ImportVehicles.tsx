@@ -51,7 +51,7 @@ export function ImportVehicles() {
     try {
       const sheet = await readSheet(file);
       const h = sheet.slice(0, 10).findIndex((r) => r.some((c) => fieldOf(c) === 'plate'));
-      if (h < 0) throw new Error(`ไม่พบหัวคอลัมน์ "${HEAD.plate}" ในไฟล์ — ใช้ไฟล์ตัวอย่างเป็นแบบ`);
+      if (h < 0) throw new Error(`ไม่พบหัวคอลัมน์ "${HEAD.plate}" ในไฟล์ ใช้ไฟล์ตัวอย่างเป็นแบบ`);
       const cols = sheet[h].map(fieldOf);
       const list: VehImportIn[] = [];
       sheet.slice(h + 1).forEach((r, i) => {
@@ -81,7 +81,7 @@ export function ImportVehicles() {
       await reload();
       toast(`นำเข้าทะเบียนรถแล้ว ${res.rows.filter((r) => !r.errors.length).length} แถว`);
     } catch (e) {
-      setError(`นำเข้าไม่สำเร็จ: ${errMsg(e)} — ยังไม่มีอะไรถูกบันทึก`); setStep('checked');
+      setError(`นำเข้าไม่สำเร็จ: ${errMsg(e)} ยังไม่มีอะไรถูกบันทึก`); setStep('checked');
     }
   }
   function reset() { setStep('idle'); setCheck(null); setDone(null); setRows([]); setFileName(''); setError(''); }

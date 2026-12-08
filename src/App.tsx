@@ -16,6 +16,7 @@ import { ClockIcon, IdCardIcon, StoreIcon, TimerIcon, TruckIcon, VestIcon } from
 import { getMyLicense, isTestMode, type Me } from './lib/api';
 import { FEATURES } from './lib/features';
 import { LICENSE_REQUIRED, readLicenseSkip, writeLicenseSkip, type LicenseInfo } from './lib/license';
+import { goAdminPage } from './lib/staffMode';
 import { errMsg } from './lib/utils';
 import { LicenseBanner, LicenseOnboarding, LicensePage } from './pages/LicensePage';
 import { PpePage } from './pages/PpePage';
@@ -81,7 +82,8 @@ function StaffShell({ me, onLogout, onboarding }: { me: Me | null; onLogout?: ()
     }
     if (!lic?.license && !skipped) {
       const skip = LICENSE_REQUIRED ? undefined : () => { writeLicenseSkip(me?.id); setSkipped(true); };
-      return <LicenseOnboarding onSaved={setLic} onLogout={() => onLogout?.()} onSkip={skip} />;
+      return <LicenseOnboarding onSaved={setLic} onLogout={() => onLogout?.()} onSkip={skip}
+        onBackToAdmin={me?.staffMode ? goAdminPage : undefined} />;
     }
   }
   return (
@@ -92,7 +94,10 @@ function StaffShell({ me, onLogout, onboarding }: { me: Me | null; onLogout?: ()
 
 function StaffArea({ me, signOut }: { me: Me; signOut: () => void }) {
   const [consented, setConsented] = useState(me.consented);
-  if (!consented) return <ConsentScreen onAccepted={() => setConsented(true)} onLogout={signOut} />;
+  if (!consented) {
+    return <ConsentScreen onAccepted={() => setConsented(true)} onLogout={signOut}
+      onBackToAdmin={me.staffMode ? goAdminPage : undefined} />;
+  }
   return <StaffShell me={me} onLogout={signOut} onboarding />;
 }
 

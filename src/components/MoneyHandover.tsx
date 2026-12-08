@@ -100,7 +100,7 @@ function StampBox({ trip, kind }: { trip: TripActivity | undefined; kind: Kind }
           </div>
           {isToday && (
             <ConfirmButton className="btn ghost" disabled={busy} onConfirm={() => void undo()}
-              confirmText="แตะอีกครั้งเพื่อยกเลิกเวลานี้">กดผิด — ยกเลิก</ConfirmButton>
+              confirmText="แตะอีกครั้งเพื่อยกเลิกเวลานี้">ยกเลิก (กดผิด)</ConfirmButton>
           )}
         </>
       ) : (

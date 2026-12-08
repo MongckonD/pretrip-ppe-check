@@ -20,7 +20,7 @@ export function DevGate({ id, title, children }: { id: string; title: string; ch
     return (
       <>
         <div className="dev-strip" role="note">
-          <span><span className="warn-ico" aria-hidden><AlertIcon /></span><b>{title}</b> อยู่ระหว่างพัฒนา — นี่คือหน้าตัวอย่าง ยังไม่ใช้บันทึกงานจริง</span>
+          <span><span className="warn-ico" aria-hidden><AlertIcon /></span><b>{title}</b> อยู่ระหว่างพัฒนา นี่คือหน้าตัวอย่าง ยังไม่ใช้บันทึกงานจริง</span>
           <button type="button" className="btn ghost sm" onClick={() => set(false)}>ปิดตัวอย่าง</button>
         </div>
         {children}

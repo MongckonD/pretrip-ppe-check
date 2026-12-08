@@ -146,10 +146,10 @@ export function DeliveryPlan({ date: pageDate }: { date: string }) {
     try {
       const sheet = await readSheet(file);
       const h = sheet.slice(0, 10).findIndex((r) => r.some((c) => fieldOf(c) === 'name'));
-      if (h < 0) throw new Error(`ไม่พบหัวคอลัมน์ "${HEAD.name}" ในไฟล์ — ใช้ไฟล์ตัวอย่างเป็นแบบ`);
+      if (h < 0) throw new Error(`ไม่พบหัวคอลัมน์ "${HEAD.name}" ในไฟล์ ใช้ไฟล์ตัวอย่างเป็นแบบ`);
       const col = columnsOf(sheet[h]);
       const missing = (['plate', 'code', 'name'] as Field[]).filter((f) => col[f] === undefined).map((f) => `"${HEAD[f]}"`);
-      if (missing.length) throw new Error(`ไม่พบหัวคอลัมน์ ${missing.join(', ')} ในไฟล์ — ใช้ไฟล์ตัวอย่างเป็นแบบ`);
+      if (missing.length) throw new Error(`ไม่พบหัวคอลัมน์ ${missing.join(', ')} ในไฟล์ ใช้ไฟล์ตัวอย่างเป็นแบบ`);
       const typeNotes: string[] = [];
       const rows: DeliveryRowIn[] = [];
       sheet.slice(h + 1).forEach((r, i) => {
@@ -157,7 +157,7 @@ export function DeliveryPlan({ date: pageDate }: { date: string }) {
         const get = (f: Field) => { const j = col[f]; return j !== undefined ? String(r[j] ?? '').trim() : ''; };
         const line = h + i + 2;
         const t = get('type');
-        if (t && !typeOf(t)) typeNotes.push(`แถว ${line}: ประเภทร้าน "${t}" ไม่รู้จัก — เว้นว่างไว้`);
+        if (t && !typeOf(t)) typeNotes.push(`แถว ${line}: ประเภทร้าน "${t}" ไม่รู้จัก เว้นว่างไว้`);
         rows.push({ line, date: parseDeliveryDate(get('date')), plate: get('plate'), code: get('code'), name: get('name'), type: t ? typeOf(t) : '',
           address: get('address'), cases: get('cases'), bill: get('bill') });
       });
@@ -274,7 +274,7 @@ export function DeliveryPlan({ date: pageDate }: { date: string }) {
           )}
           {fileErrors.length > 0 && (
             <div className="form-error" role="alert">
-              <b>นำเข้าไม่ได้ — ไฟล์มีปัญหา {fileErrors.length} รายการ แก้ไฟล์แล้วนำเข้าใหม่</b>
+              <b>นำเข้าไม่ได้ ไฟล์มีปัญหา {fileErrors.length} รายการ แก้ไฟล์แล้วนำเข้าใหม่</b>
               <ul className="plan-problems">{fileErrors.slice(0, 8).map((p) => <li key={p}>{p}</li>)}
                 {fileErrors.length > 8 && <li>…และอีก {fileErrors.length - 8} รายการ</li>}</ul>
             </div>
@@ -286,13 +286,13 @@ export function DeliveryPlan({ date: pageDate }: { date: string }) {
           )}
           {!fileErrors.length && appendErrors.length > 0 && (
             <div className="form-error" role="alert">
-              <b>เพิ่มต่อจากรายการเดิมไม่ได้ — ชนกับรายการที่บันทึกไว้แล้ว</b>
+              <b>เพิ่มต่อจากรายการเดิมไม่ได้ ชนกับรายการที่บันทึกไว้แล้ว</b>
               <ul className="plan-problems">{appendErrors.slice(0, 8).map((p) => <li key={p}>{p}</li>)}
                 {appendErrors.length > 8 && <li>…และอีก {appendErrors.length - 8} รายการ</li>}</ul>
             </div>
           )}
           {!fileErrors.length && !appendErrors.length && pv.append && pv.append.summary.already > 0 && (
-            <span className="note">ถ้าเพิ่มต่อ: {pv.append.summary.already} ร้านอยู่ในรถคันเดิมแล้ว — เพิ่มเฉพาะบิลใหม่ของร้านนั้น</span>
+            <span className="note">ถ้าเพิ่มต่อ: {pv.append.summary.already} ร้านอยู่ในรถคันเดิมแล้ว เพิ่มเฉพาะบิลใหม่ของร้านนั้น</span>
           )}
           <div className="row">
             {/* replacing days that may already have a plan: tap twice (no pop-up) */}
@@ -393,7 +393,7 @@ export function DeliveryPlan({ date: pageDate }: { date: string }) {
       )}
       {list.length > 0 && open && !locked && (
         <div className="row plan-foot">
-          <span className="note">{withStatus ? `มี ${withStatus} ร้านที่บันทึกสถานะการส่งแล้ว — ลบร้านเหล่านี้ไม่ได้` : ''}</span>
+          <span className="note">{withStatus ? `มี ${withStatus} ร้านที่บันทึกสถานะการส่งแล้ว ลบร้านเหล่านี้ไม่ได้` : ''}</span>
           <ConfirmButton className="btn danger sm" disabled={withStatus > 0} onConfirm={clearDay}
             confirmText={`แตะอีกครั้งเพื่อล้างทั้ง ${list.length} ร้านของ ${thaiDate(date)}`}>ล้างรายการของวันนี้ทั้งหมด</ConfirmButton>
         </div>

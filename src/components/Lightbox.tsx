@@ -5,7 +5,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
-export interface LightboxPhoto { url: string; caption: string }
+/** title: what the photo is, shown big above it (e.g. "วางกรวยและหนุนล้อ"); caption: the details line (plate, store, time, by) */
+export interface LightboxPhoto { url: string; caption: string; title?: string }
 
 export function Lightbox({ photos, start, onClose }: { photos: LightboxPhoto[]; start: number; onClose: () => void }) {
   const [i, setI] = useState(start);
@@ -38,19 +39,25 @@ export function Lightbox({ photos, start, onClose }: { photos: LightboxPhoto[]; 
         if (Math.abs(dx) > 50) { if (dx > 0) prev(); else next(); }
         touchX.current = null;
       }}>
+      {/* top bar: what the photo is, then where / when / who; open + close on the right */}
       <div className="lb-top" onClick={(e) => e.stopPropagation()}>
-        <span>{p.caption}{n > 1 && <span className="lb-count"> · {i + 1}/{n}</span>}</span>
-        <span className="row">
-          <a className="lb-btn" href={p.url} target="_blank" rel="noopener noreferrer">เปิดในแท็บใหม่</a>
-          <button type="button" className="lb-btn" onClick={onClose} aria-label="ปิด">✕</button>
-        </span>
+        <div className="lb-label">
+          <b>{p.title ?? p.caption}</b>
+          {p.title && <span>{p.caption}</span>}
+        </div>
+        <a className="lb-btn lb-open" href={p.url} target="_blank" rel="noopener noreferrer">เปิดในแท็บใหม่</a>
+        <button type="button" className="lb-btn lb-close" onClick={onClose} aria-label="ปิด">✕</button>
       </div>
-      <img className="lb-img" src={p.url} alt={p.caption} onClick={(e) => e.stopPropagation()} />
+      <div className="lb-stage">
+        <img className="lb-img" src={p.url} alt={p.title ? `${p.title} · ${p.caption}` : p.caption} onClick={(e) => e.stopPropagation()} />
+      </div>
+      {/* previous / next under the photo, never on top of it */}
       {n > 1 && (
-        <>
-          <button type="button" className="lb-nav prev" aria-label="รูปก่อนหน้า" onClick={(e) => { e.stopPropagation(); prev(); }}>‹</button>
-          <button type="button" className="lb-nav next" aria-label="รูปถัดไป" onClick={(e) => { e.stopPropagation(); next(); }}>›</button>
-        </>
+        <div className="lb-bar" onClick={(e) => e.stopPropagation()}>
+          <button type="button" className="lb-nav" aria-label="รูปก่อนหน้า" onClick={prev}>‹ ก่อนหน้า</button>
+          <span className="lb-bar-count">{i + 1} / {n}</span>
+          <button type="button" className="lb-nav" aria-label="รูปถัดไป" onClick={next}>ถัดไป ›</button>
+        </div>
       )}
     </div>,
     document.body,

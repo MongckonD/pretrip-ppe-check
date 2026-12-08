@@ -93,7 +93,7 @@ export function StoreVisits({ plate }: { plate: string }) {
   useTick(!active && !!prev?.endedAt);
 
   function start(store: Store, delivery: Delivery) {
-    if (doneToday.has(store.id)) { toast(`${store.name} ส่งไปแล้ววันนี้ — เลือกร้านอื่น`); return; }
+    if (doneToday.has(store.id)) { toast(`${store.name} ส่งไปแล้ววันนี้ เลือกร้านอื่น`); return; }
     const t = nowIso();
     const travelFrom = prev?.endedAt
       ? { visitId: prev.id, storeName: prev.storeName, seconds: Math.max(0, Math.round((Date.parse(t) - Date.parse(prev.endedAt)) / 1000)) }
@@ -137,7 +137,7 @@ export function StoreVisits({ plate }: { plate: string }) {
     if (!active) return;
     setData((d) => ({ ...d, visits: [...d.visits, { ...active, ...extra }], active: null }));
     setJustSaved({ name: active.storeName, no: nextNo });
-    toast(`บันทึก ${active.storeName} แล้ว — เลือกร้านถัดไปได้เลย`);
+    toast(`บันทึก ${active.storeName} แล้ว`);
   }
 
   /** TRIAL ONLY: clear every store, visit and running timer of this account in this browser (sample stores come back) */
@@ -158,7 +158,7 @@ export function StoreVisits({ plate }: { plate: string }) {
   return (
     <>
       <div className="sv-trial" role="note">
-        <span><b>ทดลองใช้</b> ข้อมูลร้านและเวลาที่จับเก็บไว้ในเครื่องนี้เท่านั้น ยังไม่ส่งเข้าระบบ — ใช้ดูหน้าตาและลองกดก่อนออกแบบฐานข้อมูลจริง</span>
+        <span><b>ทดลองใช้</b> ข้อมูลร้านและเวลาที่จับเก็บไว้ในเครื่องนี้เท่านั้น ยังไม่ส่งเข้าระบบ ใช้ดูหน้าตาและลองกดก่อนออกแบบฐานข้อมูลจริง</span>
         {/* trial only: wipe this account's trial data in this browser and start over */}
         <ConfirmButton className="btn danger sm" onConfirm={resetTrial}
           confirmText="แตะอีกครั้ง: ล้างร้านที่เพิ่มเองและเวลาที่จับไว้ทั้งหมด (เฉพาะเครื่องนี้)">รีเซ็ตข้อมูลทดลอง</ConfirmButton>
@@ -169,7 +169,7 @@ export function StoreVisits({ plate }: { plate: string }) {
 
       {!active && justSaved && (
         <div className="sv-saved" role="status">
-          ✓ บันทึกร้านที่ {justSaved.no} <b>{justSaved.name}</b> แล้ว — เลือก<b>ร้านที่ {nextNo}</b> ด้านล่าง แล้วกดเริ่มเมื่อรถจอดหน้าร้าน
+          ✓ บันทึกร้านที่ {justSaved.no} <b>{justSaved.name}</b> แล้ว
         </div>
       )}
       {!active && prev?.endedAt && (
@@ -357,7 +357,7 @@ function StartVisit({ no, stores, visits, doneToday, onStart, onAddStore }: {
                   ))}
                 </div>
                 {!shown.length && !ql && (
-                  <div className="sv-notfound"><span>ส่งครบทุกร้านในรายการแล้ววันนี้ — ถ้ามีร้านอื่น กด “＋ ร้านใหม่”</span></div>
+                  <div className="sv-notfound"><span>ส่งครบทุกร้านในรายการแล้ววันนี้ ถ้ามีร้านอื่น กด “＋ ร้านใหม่”</span></div>
                 )}
                 {!shown.length && ql && !doneHits.length && (
                   <div className="sv-notfound">
@@ -369,7 +369,7 @@ function StartVisit({ no, stores, visits, doneToday, onStart, onAddStore }: {
                 {ql && doneHits.length > 0 && (
                   <div className="sv-already" role="status">
                     {doneHits.map((s) => (
-                      <div key={s.id}><span className="warn-ico" aria-hidden><AlertIcon /></span><b>{s.name}</b> ส่งไปแล้ววันนี้ ({doneLine(s)}) — เลือกซ้ำไม่ได้</div>
+                      <div key={s.id}><span className="warn-ico" aria-hidden><AlertIcon /></span><b>{s.name}</b> ส่งไปแล้ววันนี้ ({doneLine(s)}) เลือกซ้ำไม่ได้</div>
                     ))}
                   </div>
                 )}
@@ -384,11 +384,11 @@ function StartVisit({ no, stores, visits, doneToday, onStart, onAddStore }: {
                 <label>ชื่อร้าน<input value={name} onChange={(e) => setName(e.target.value)} placeholder="เช่น ร้านสมใจ" autoFocus /></label>
                 {same && (sameDone ? (
                   <div className="sv-already" role="status">
-                    <div><span className="warn-ico" aria-hidden><AlertIcon /></span><b>{same.name}</b> มีในระบบและส่งไปแล้ววันนี้ ({doneLine(same)}) — เพิ่มหรือเลือกซ้ำไม่ได้</div>
+                    <div><span className="warn-ico" aria-hidden><AlertIcon /></span><b>{same.name}</b> มีในระบบและส่งไปแล้ววันนี้ ({doneLine(same)}) เพิ่มหรือเลือกซ้ำไม่ได้</div>
                   </div>
                 ) : (
                   <div className="sv-same">
-                    <span>มีร้าน <b>{same.name}</b> ในระบบแล้ว — ไม่ต้องเพิ่มซ้ำ</span>
+                    <span>มีร้าน <b>{same.name}</b> ในระบบแล้ว ไม่ต้องเพิ่มซ้ำ</span>
                     <button type="button" className="btn ghost sm" onClick={() => { setSel(same); setMode('list'); setName(''); }}>ใช้ร้านนี้</button>
                   </div>
                 ))}
@@ -422,7 +422,7 @@ function StartVisit({ no, stores, visits, doneToday, onStart, onAddStore }: {
 
       {/* step 3: go */}
       <button type="button" className="btn work-btn sv-go" disabled={missing.length > 0} onClick={() => sel && onStart(sel, deliveryOf(d))}>
-        ▶ รถจอดหน้าร้านแล้ว — เริ่มจับเวลา
+        ▶ รถจอดหน้าร้านแล้ว เริ่มจับเวลา
       </button>
       {missing.length > 0 && <div className="note sv-missing">ยังต้องกรอก: {missing.join(' · ')}</div>}
     </div>
@@ -495,7 +495,7 @@ export function RunningVisit({ no, v, onGo, onUndo, onCancel }: {
 
       {next === END_CODE ? (
         <button type="button" className="btn work-btn sv-big end" onClick={() => onGo(END_CODE)}>
-          ■ รถออกจากร้าน — จบร้านนี้
+          ■ รถออกจากร้าน จบร้านนี้
         </button>
       ) : next && (
         <button type="button" className={`btn work-btn sv-big p-${phaseOf(next)}`} onClick={() => onGo(next)}>
@@ -505,7 +505,7 @@ export function RunningVisit({ no, v, onGo, onUndo, onCancel }: {
       )}
 
       <div className="sv-tools">
-        <button type="button" className="btn ghost sm" disabled={v.segments.length < 2} onClick={onUndo} title="กดถัดไปผิด — กลับไปขั้นก่อนหน้า">↶ ย้อนกลับ</button>
+        <button type="button" className="btn ghost sm" disabled={v.segments.length < 2} onClick={onUndo} title="กดถัดไปผิด กลับไปขั้นก่อนหน้า">↶ ย้อนกลับ</button>
         <button type="button" className="btn ghost sm" aria-expanded={picking} onClick={() => setPicking((o) => !o)}>☰ ข้าม / เลือกขั้นอื่น</button>
         <button type="button" className="btn ghost sm" onClick={() => onGo(END_CODE)}>■ รถออกเลย</button>
       </div>
@@ -598,7 +598,7 @@ export function EndVisit({ no, v, onSave, onResume, hidePhases }: {
       )}
       {ok && n > 0 && <div className="note">≈ {(secs / 60 / n).toFixed(2)} นาทีต่อลัง</div>}
       <div className="row spread">
-        <button type="button" className="btn ghost sm" onClick={onResume}>{hidePhases ? 'กดจบผิด' : 'กด D05 ผิด'} — กลับไปจับเวลาต่อ</button>
+        <button type="button" className="btn ghost sm" onClick={onResume}>{hidePhases ? 'กดจบผิด' : 'กด D05 ผิด'} กลับไปจับเวลาต่อ</button>
         <button type="button" className="btn" disabled={!ok} onClick={() => onSave(deliveryOf(d))}>
           บันทึกร้านนี้ แล้วไปร้านถัดไป
         </button>

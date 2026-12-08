@@ -7,7 +7,9 @@ import { acceptConsent } from '../lib/api';
 import { CONSENT } from '../lib/consent';
 import { errMsg } from '../lib/utils';
 
-export function ConsentScreen({ onAccepted, onLogout }: { onAccepted: () => void; onLogout: () => void }) {
+export function ConsentScreen({ onAccepted, onLogout, onBackToAdmin }: {
+  onAccepted: () => void; onLogout: () => void; onBackToAdmin?: () => void;
+}) {
   const boxRef = useRef<HTMLDivElement>(null);
   const [readAll, setReadAll] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -45,6 +47,7 @@ export function ConsentScreen({ onAccepted, onLogout }: { onAccepted: () => void
         <button className="btn consent-accept" onClick={accept} disabled={!readAll || busy}>
           {busy ? 'กำลังบันทึก…' : readAll ? 'ยอมรับ' : 'เลื่อนอ่านให้ครบก่อน'}
         </button>
+        {onBackToAdmin && <button className="btn ghost" onClick={onBackToAdmin} disabled={busy}>กลับหน้าแอดมิน</button>}
         <button className="btn ghost" onClick={onLogout} disabled={busy}>ไม่ยอมรับ และออกจากระบบ</button>
       </div>
     </div>

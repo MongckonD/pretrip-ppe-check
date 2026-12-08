@@ -23,9 +23,10 @@ export const tm = (iso: string | null | undefined) => (iso ? hhmm(iso) : '');
 /** minutes inside the store (null while the timer runs or was never started) */
 export const storeMin = (s: StorePhoto) => (s.started_at && s.ended_at ? (Date.parse(s.ended_at) - Date.parse(s.started_at)) / 60_000 : null);
 /**
- * travel time to store i (minutes): store 1 = "เริ่มการทำงาน" → its timer start;
- * store 2, 3 … = the timer stop of the store before → this store's timer start. null when a time is missing.
- * The store before was cancelled (ยกเลิก) and never timed → count from its arrival (store-front photo).
+ * travel time to store i (minutes), ending at its arrival ("เพิ่มร้านค้า" = store-front photo, server time):
+ * store 1 = "เริ่มการทำงาน" → arrival; store 2, 3 … = the timer stop of the store before → arrival.
+ * So setting out cones / wheel chocks before the timer is not counted as travel. null when a time is missing.
+ * The store before was cancelled (ยกเลิก) and never timed → count from its arrival.
  */
 export const travelFrom = (d: StoreLogDay, i: number) => {
   if (i === 0) return d.work_started_at;
@@ -34,7 +35,7 @@ export const travelFrom = (d: StoreLogDay, i: number) => {
 };
 export const travelMin = (d: StoreLogDay, i: number) => {
   const from = travelFrom(d, i);
-  const to = d.stores[i]?.started_at;
+  const to = d.stores[i]?.taken_at ?? null;
   return from && to ? (Date.parse(to) - Date.parse(from)) / 60_000 : null;
 };
 export const travelNote = (d: StoreLogDay, i: number) => {

@@ -567,6 +567,7 @@ tr.sel td:first-child { box-shadow: inset 3px 0 0 var(--brand); }
   background: rgba(255, 255, 255, .16); border: 1px solid rgba(255, 255, 255, .45); border-radius: 8px; padding: 7px 12px; cursor: pointer;
 }
 .lic-bar-out .ico { width: 18px; height: 18px; }
+.lic-bar-btns { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .lic-screen-body { width: min(560px, 100%); margin: 0 auto; padding: 18px 16px 40px; display: grid; gap: 14px; }
 .lic-lead { margin: 0; font-weight: 600; color: var(--brand); }
 
@@ -848,16 +849,22 @@ tr.sel td:first-child { box-shadow: inset 3px 0 0 var(--brand); }
 .vs-photo span { font-size: 11px; color: var(--muted); padding: 2px 4px 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* ---------- lightbox ---------- */
-.lb { position: fixed; inset: 0; z-index: 1000; background: rgba(0,0,0,.88); display: flex; align-items: center; justify-content: center; padding: 56px 12px 16px; }
-.lb-img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 6px; box-shadow: 0 8px 40px rgba(0,0,0,.5); }
-.lb-top { position: absolute; top: 0; left: 0; right: 0; display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 14px; color: #fff; font-size: 14px; }
-.lb-count { color: #bbb; }
-.lb-btn { background: rgba(255,255,255,.14); color: #fff; border: 0; border-radius: 8px; padding: 6px 12px; font: inherit; font-size: 13px; cursor: pointer; text-decoration: none; }
-.lb-btn:hover { background: rgba(255,255,255,.26); }
-.lb-nav { position: absolute; top: 50%; transform: translateY(-50%); width: 44px; height: 64px; border: 0; border-radius: 10px; background: rgba(255,255,255,.14); color: #fff; font-size: 34px; line-height: 1; cursor: pointer; }
-.lb-nav:hover { background: rgba(255,255,255,.26); }
-.lb-nav.prev { left: 10px; }
-.lb-nav.next { right: 10px; }
+.lb { position: fixed; inset: 0; z-index: 1000; background: #000; display: flex; flex-direction: column; }
+.lb-top, .lb-bar { flex: none; display: flex; align-items: center; gap: 8px; padding: 10px 14px; background: #161616; }
+.lb-top { border-bottom: 1px solid #2a2a2a; }
+.lb-bar { border-top: 1px solid #2a2a2a; justify-content: space-between; }
+.lb-label { flex: 1; min-width: 0; display: grid; gap: 2px; color: #fff; }
+.lb-label b { font-size: 16px; line-height: 1.35; }
+.lb-label > span { font-size: 13px; color: #a3a3a3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lb-stage { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; padding: 12px; }
+.lb-img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.lb-btn { flex: none; background: transparent; color: #e5e5e5; border: 1px solid #3a3a3a; border-radius: 6px; padding: 6px 12px; font: inherit; font-size: 13px; cursor: pointer; text-decoration: none; }
+.lb-btn:hover { background: #262626; }
+.lb-close { font-size: 15px; padding: 5px 11px; }
+.lb-nav { min-width: 112px; height: 40px; padding: 0 14px; background: transparent; color: #fff; border: 1px solid #3a3a3a; border-radius: 6px; font: inherit; font-size: 15px; cursor: pointer; }
+.lb-nav:hover { background: #262626; }
+.lb-bar-count { color: #a3a3a3; font-size: 14px; }
+@media (max-width: 600px) { .lb-top { flex-wrap: wrap; } .lb-label { flex-basis: 100%; order: -1; } .lb-open { margin-left: auto; } .lb-nav { min-width: 0; flex: 1; } }
 .pager { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
 .pager-no { font-size: 13px; font-weight: 600; min-width: 64px; text-align: center; }
 .vd-tools { justify-content: flex-end; }
@@ -1369,8 +1376,7 @@ tr.sel td:first-child { box-shadow: inset 3px 0 0 var(--brand); }
 .fld-ico { position: absolute; left: 14px; top: 50%; transform: translateY(-50%); display: grid; color: #8A8A8A; pointer-events: none; }
 .fld-eye { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); display: grid; place-items: center;
   width: 40px; height: 40px; border: 0; border-radius: 10px; background: transparent; color: #6B6B6B; cursor: pointer; }
-.fld-eye:hover { background: var(--soft); color: var(--ink); }
-.fld input:focus ~ .fld-eye, .fld:focus-within .fld-ico { color: var(--brand); }
+.fld-eye:hover { background: var(--soft); color: var(--ink); }.fld input:focus ~ .fld-eye, .fld:focus-within .fld-ico { color: var(--brand); }
 
 /* "รีเฟรช": one look on every page — white, thin border, icon + text */
 .btn.refresh-btn { background: #fff; border: 1px solid var(--line); color: var(--ink); font-weight: 700; display: inline-flex; align-items: center; gap: 6px; }
@@ -1401,6 +1407,7 @@ tr.sel td:first-child { box-shadow: inset 3px 0 0 var(--brand); }
 .sl-timer { display: grid; gap: 8px; justify-items: center; text-align: center; padding: 16px; border-radius: 12px; background: var(--soft); }
 .sl-clock { font-size: 3rem; line-height: 1.1; }
 .sl-timer .btn { width: 100%; justify-content: center; }
+.sl-timer .work-stamps { width: 100%; margin-top: 0; }
 .sl-equip { display: grid; gap: 12px; }
 .sl-equip-row { display: grid; gap: 6px; }
 .sl-equip-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
@@ -1473,3 +1480,39 @@ tr.sel td:first-child { box-shadow: inset 3px 0 0 var(--brand); }
 .ppe-photo-img img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .ppe-photo-img.sum { width: 100%; height: auto; max-height: 260px; margin: 8px 0; }
 .ppe-photo-img.sum img { max-height: 260px; }
+
+/* เลขไมล์กลับถึงสาขา */
+.rm-start { font-size: 14px; color: var(--muted); }
+.rm-start b { color: #111; font-size: 16px; margin-left: 6px; }
+.rm-input { display: grid; gap: 6px; font-weight: 700; }
+.rm-input input { font-size: 1.4rem; font-family: var(--mono, monospace); padding: 10px 12px; }
+.rm-done { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; text-align: center; padding: 12px; border-radius: 12px; background: var(--pass-bg); color: var(--pass); }
+.rm-done div { display: grid; gap: 2px; }
+.rm-done span { font-size: 13px; }
+.rm-done b { font-size: 1.3rem; color: #111; }
+.rm-done .total b { color: var(--pass); }
+.vs-km { display: inline-flex; align-items: center; gap: 8px; }
+
+/* work page, workStamp layout: start / end side by side as time stamps */
+.work-stamps { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 12px; }
+.work-stamps .work-btn { margin-top: 0; }
+.work-stamp { display: grid; justify-items: center; align-content: center; gap: 2px; min-height: 52px; padding: 8px 12px; border-radius: 10px; font-weight: 600; }
+.work-stamp span { font-size: 13px; }
+.work-stamp b { font-size: 20px; font-family: var(--mono); }
+.work-stamp.start { background: var(--pass-bg); color: var(--pass); }
+.work-stamp.end { background: var(--fail-bg); color: var(--fail); border: 1px solid #F3B8B8; }
+.work-stamps + .st-locked, .work-stamps ~ .st-locked { margin-top: 12px; }
+/* admin store card: a cancelled store's reason, across the card where the equipment photos would be */
+.slg-cancel-box { grid-column: 1 / -1; display: grid; gap: 4px; justify-items: center; text-align: center; padding: 18px 12px; border-radius: 10px; background: var(--fail-bg); color: var(--fail); border: 1px solid #F3B8B8; }
+.slg-cancel-box b { font-size: 18px; }
+.slg-cancel-box span { font-size: 14px; }
+.rp-tbl .rp-act { white-space: nowrap; width: 1%; text-align: center; }
+.rp-tbl .rp-act .btn { white-space: nowrap; }
+/* store page: วางกรวย + หนุนล้อ (switch storeSafety) — amber until both photos are there */
+.sl-safety { display: grid; gap: 8px; padding: 14px; border-radius: 12px; background: #FFF7E6; border: 1px solid #F5C96B; }
+.sl-safety.done { background: var(--soft); border-color: var(--line); }
+.sl-safety-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 10px; }
+.slg-photo-btns { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.slg-photo-btns .btn { justify-content: center; gap: 6px; padding: 12px 8px; }
+.slg-photo-btns small { color: var(--muted, #6b7280); font-weight: 400; }
+.rp-tbl .rp-end { color: var(--fail); border-color: #F3B8B8; }

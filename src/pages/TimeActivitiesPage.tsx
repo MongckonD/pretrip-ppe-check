@@ -10,6 +10,7 @@
 import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import { ConfirmButton } from '../components/ConfirmButton';
 import { BranchArrival, MoneyHandover } from '../components/MoneyHandover';
+import { ReturnMileage } from '../components/ReturnMileage';
 import { FEATURES } from '../lib/features';
 import { RefreshButton } from '../components/RefreshButton';
 import { ReadOnlyField, thaiDay, useNow } from '../components/Fields';
@@ -61,9 +62,13 @@ export function TimeActivitiesPage({ sub, goVehicle }: { sub: 'work' | 'store'; 
   // today's work record of the selected vehicle (exists once "เริ่มการทำงาน" was pressed)
   const trip = check ? records.find((r) => r.plate === check.plate) : undefined;
   const running = !!trip && !trip.work_ended_at;
-  useTick(running);
+  // the running clock is shown only in the old layout (workStamp: time stamps only, no ticking)
+  useTick(running && !FEATURES.workStamp);
   // store timer: the server refuses "จบงาน" while a store is still being delivered — its message stays on screen
   const [endBlocked, setEndBlocked] = useState('');
+  // เลขไมล์กลับถึงสาขา saved? (switch returnMileage: needed before "จบงาน")
+  const [hasMileage, setHasMileage] = useState(false);
+  const needMileage = FEATURES.returnMileage && !hasMileage;
   useEffect(() => setEndBlocked(''), [check?.plate]);
 
   async function start() {
@@ -92,7 +97,7 @@ export function TimeActivitiesPage({ sub, goVehicle }: { sub: 'work' | 'store'; 
     if (!trip) return;
     setBusy(true);
     // the store statuses of the day go first (a work record with store statuses cannot be deleted)
-    try { await devResetStoreVisits(trip.plate).catch(() => undefined); await deleteTripActivity(trip.id); toast('ล้างเวลาแล้ว — กด "เริ่มการทำงาน" ใหม่ได้'); await reload(); }
+    try { await devResetStoreVisits(trip.plate).catch(() => undefined); await deleteTripActivity(trip.id); toast('ล้างเวลาแล้ว กด "เริ่มการทำงาน" ใหม่ได้'); await reload(); }
     catch (e) { toast('ล้างเวลาไม่สำเร็จ: ' + errMsg(e)); }
     finally { setBusy(false); }
   }
@@ -126,7 +131,34 @@ export function TimeActivitiesPage({ sub, goVehicle }: { sub: 'work' | 'store'; 
             <ReadOnlyField label="D-Man" value={check ? nameOf(check.dman_id) : '–'} />
           </div>
         </div>
-        {trip ? (
+        {FEATURES.workStamp ? (
+          <>
+            {/* workStamp: start and end side by side, each a time stamp once pressed */}
+            <div className="work-stamps">
+              {trip ? (
+                <div className="work-stamp start"><span>เริ่มงาน</span><b>{trip.start_time} น.</b></div>
+              ) : (
+                <button className="btn work-btn start" type="button" disabled={busy || !check} onClick={start}>▶ เริ่มการทำงาน</button>
+              )}
+              {!trip ? (
+                <button className="btn work-btn end" type="button" disabled>■ จบการทำงาน</button>
+              ) : trip.work_ended_at ? (
+                <div className="work-stamp end"><span>จบงาน</span><b>{trip.end_time} น.</b></div>
+              ) : (
+                <ConfirmButton className="btn work-btn end" disabled={busy || needMileage} onConfirm={finish}
+                  confirmText="แตะอีกครั้งเพื่อจบงาน (แก้ไขไม่ได้)">■ จบการทำงาน</ConfirmButton>
+              )}
+            </div>
+            {trip && !trip.work_ended_at && needMileage && (
+              <div className="st-locked" role="note"><span><b>ยังจบงานไม่ได้</b> บันทึกเลขไมล์กลับถึงสาขาก่อน</span></div>
+            )}
+            {endBlocked && (
+              <div className="st-locked" role="alert">
+                <span><b>ยังจบงานไม่ได้</b> {endBlocked} (ที่หน้า "{FEATURES.storeLog ? 'บันทึกเวลาร้านค้า' : 'ร้านค้าที่ต้องส่ง'}")</span>
+              </div>
+            )}
+          </>
+        ) : trip ? (
           <div className="work-started">▶ เริ่มการทำงานแล้วเมื่อ <b>{trip.start_time} น.</b></div>
         ) : (
           <button className="btn work-btn start" type="button" disabled={busy || !check} onClick={start}>
@@ -142,12 +174,12 @@ export function TimeActivitiesPage({ sub, goVehicle }: { sub: 'work' | 'store'; 
         )}
       </section>
 
-      {/* box 2: end of the day — stop the work clock */}
-      <section className="panel">
+      {/* box 2: end of the day — stop the work clock (old layout only; workStamp puts the end button in box 1) */}
+      {!FEATURES.workStamp && <section className="panel">
         <h2>บันทึกตอนจบงาน</h2>
         {!trip ? (
           <>
-            <p className="note flush-note">ยังไม่ได้เริ่มการทำงาน — กด "เริ่มการทำงาน" ในกล่องแรกก่อน แล้วเวลาทำงานจะเริ่มนับ</p>
+            <p className="note flush-note">ยังไม่ได้เริ่มการทำงาน กด "เริ่มการทำงาน" ก่อน</p>
             <button className="btn work-btn end" type="button" disabled>■ จบงาน / หยุดเวลาทำงาน</button>
           </>
         ) : !trip.work_ended_at ? (
@@ -157,14 +189,19 @@ export function TimeActivitiesPage({ sub, goVehicle }: { sub: 'work' | 'store'; 
               <b>{hms(Math.max(0, Math.floor((Date.now() - Date.parse(trip.work_started_at)) / 1000)))}</b>
               <span>เริ่มเมื่อ {trip.start_time} น.</span>
             </div>
+            {needMileage && (
+              <div className="st-locked" role="note">
+                <span><b>ยังจบงานไม่ได้</b> บันทึกเลขไมล์กลับถึงสาขาก่อน</span>
+              </div>
+            )}
             {endBlocked && (
               <div className="st-locked" role="alert">
-                <span><b>ยังจบงานไม่ได้</b> — {endBlocked} (ที่หน้า "{FEATURES.storeLog ? 'บันทึกเวลาร้านค้า' : 'ร้านค้าที่ต้องส่ง'}")</span>
+                <span><b>ยังจบงานไม่ได้</b> {endBlocked} (ที่หน้า "{FEATURES.storeLog ? 'บันทึกเวลาร้านค้า' : 'ร้านค้าที่ต้องส่ง'}")</span>
               </div>
             )}
             {/* tap twice (never a pop-up: some browsers block them and answer "no" silently) */}
-            <ConfirmButton className="btn work-btn end" disabled={busy} onConfirm={finish}
-              confirmText="แตะอีกครั้งเพื่อจบงาน — แก้ไขไม่ได้">■ จบงาน / หยุดเวลาทำงาน</ConfirmButton>
+            <ConfirmButton className="btn work-btn end" disabled={busy || needMileage} onConfirm={finish}
+              confirmText="แตะอีกครั้งเพื่อจบงาน (แก้ไขไม่ได้)">■ จบงาน / หยุดเวลาทำงาน</ConfirmButton>
           </>
         ) : (
           <div className="work-done">
@@ -173,10 +210,11 @@ export function TimeActivitiesPage({ sub, goVehicle }: { sub: 'work' | 'store'; 
             <div className="total"><span>เวลาทำงานรวม</span><b>{hoursText(trip.work_minutes ?? 0)}</b></div>
           </div>
         )}
-      </section>
+      </section>}
 
       {/* box 3: time stamp when the money is handed over at the branch (staging only for now) */}
       {FEATURES.moneyHandover && FEATURES.branchArrival && <BranchArrival trip={trip} />}
+      {FEATURES.returnMileage && <ReturnMileage key={trip?.id ?? 'none'} trip={trip} onChange={setHasMileage} />}
       {FEATURES.moneyHandover && <MoneyHandover trip={trip} />}
       </>)}
     </>

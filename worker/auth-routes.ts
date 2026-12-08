@@ -250,7 +250,7 @@ async function assertEmployee(env: Env, id: string | null, userIdSelf: string): 
   if (!id) throw bad('ต้องผูกบัญชีกับพนักงานที่มีรหัสพนักงาน');
   const e = await env.DB.prepare(`SELECT name, emp_code FROM employees WHERE id = ?1`).bind(id).first<{ name: string; emp_code: string | null }>();
   if (!e) throw bad('ไม่พบพนักงานที่เลือก');
-  if (!e.emp_code) throw bad(`${e.name || 'พนักงานคนนี้'} ยังไม่มีรหัสพนักงาน — ใส่รหัสในตารางพนักงานก่อน (ใช้เข้าสู่ระบบ)`);
+  if (!e.emp_code) throw bad(`${e.name || 'พนักงานคนนี้'} ยังไม่มีรหัสพนักงาน ใส่รหัสในตารางพนักงานก่อน`);
   const other = await env.DB.prepare(`SELECT id FROM users WHERE employee_id = ?1 AND id <> ?2`)
     .bind(id, userIdSelf).first<{ id: string }>();
   if (other) throw conflict(`${await empLabel(env, id)} มีบัญชีอยู่แล้ว`);

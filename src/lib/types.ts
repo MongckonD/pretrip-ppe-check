@@ -65,6 +65,11 @@ export interface VehicleInspection {
   /** login names: who saved it first / who saved it last (real backend only) */
   created_by_name?: string | null;
   updated_by_name?: string | null;
+  /** เลขไมล์กลับถึงสาขา switch on: that day's work record (null = not started) and the return reading (null = not saved) */
+  trip?: { id: string; work_started_at: string | null; work_ended_at: string | null } | null;
+  /** switch ppeFirst: every crew member's PPE saved that day (false = not sent to the admin yet) */
+  ppe_done?: boolean;
+  ret?: ReturnMileage | null;
 }
 
 /** Row of v_ppe_inspection_summary */
@@ -188,9 +193,14 @@ export interface DeliveryAddIn { date: string; plate: string; code: string; name
 export interface MoneyHandover { handed_at: string; time: string; by: string }
 /** ถึงสาขา (migration 0036): time the team arrived at the branch */
 export interface BranchArrival { arrived_at: string; time: string; by: string }
+/** เลขไมล์กลับถึงสาขา (migration 0037): the saved return reading; distance = mileage − morning check mileage */
+export interface ReturnMileage { mileage: number; distance: number | null; photo: string; time: string | null; by: string }
+export interface ReturnMileageInfo { start_mileage: number | null; ret: ReturnMileage | null }
 
 /** บันทึกเวลาร้านค้า: before / after photos of the equipment inside a store */
 export type StoreEquipSlot = 'fridge_before' | 'fridge_after' | 'rack_before' | 'rack_after';
+/** วางกรวย + หนุนล้อ (migrations 0038–0039): 1–10 photos per store, taken before the store timer */
+export interface StoreSafetyPhoto { id: string; taken_at: string; time: string; by: string; url: string }
 export interface StoreEquipPhoto { taken_at: string; time: string; by: string; url: string }
 /** บันทึกเวลาร้านค้า: one store of the team's vehicle today (arrival = store-front photo, server time) */
 export interface StorePhoto {
@@ -213,6 +223,8 @@ export interface StorePhoto {
   started_at: string | null;
   ended_at: string | null;
   equipment: Partial<Record<StoreEquipSlot, StoreEquipPhoto>>;
+  /** วางกรวย + หนุนล้อ photos, oldest first (null = switch off) */
+  safety: StoreSafetyPhoto[] | null;
   /** ยกเลิกร้าน (migration 0034): null = not cancelled */
   cancel: StoreCancel | null;
 }

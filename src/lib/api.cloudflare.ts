@@ -3,10 +3,11 @@
  * Same functions as api.mock.ts so pages do not care which one is active.
  * Login: id_user + password; the Worker sets an HttpOnly session cookie that the browser sends automatically.
  */
+import { onStaffPage } from './staffMode';
 import type { LicenseForm, LicenseInfo, LicenseRow } from './license';
 import type {
   DeliveryAddIn, DeliveryImportResult, DeliveryRowIn, DeliveryStop, StoreVisitReportRow, StoreVisitSave, Employee, ListOpts, Master, PpeForm, PpeInspection, TripActivity, Vehicle, VehicleForm, VehicleInspection,
-  StoreEquipPhoto, StoreEquipSlot, StorePhoto, StorePhotoDay, MoneyHandover, BranchArrival, StoreLogDay, StoreLogReport,
+  StoreEquipPhoto, StoreEquipSlot, StorePhoto, StoreSafetyPhoto, StorePhotoDay, MoneyHandover, BranchArrival, ReturnMileageInfo, StoreLogDay, StoreLogReport,
 } from './types';
 
 /** admin = ทุกอย่าง · user = พนักงาน */
@@ -22,6 +23,8 @@ export interface Me {
   consented: boolean;
   /** has a current driver licence on file */
   has_license: boolean;
+  /** client only: an admin working on the staff page (โหมดพนักงาน) — role is 'user' there */
+  staffMode?: boolean;
 }
 
 export interface AppUser {
@@ -41,6 +44,8 @@ export const UNAUTHORIZED_EVENT = 'pretrip:unauthorized';
 
 async function call<T>(method: string, path: string, body?: unknown, raw?: Blob | FormData): Promise<T> {
   const headers: Record<string, string> = { 'x-requested-with': 'pretrip' };
+  // โหมดพนักงาน: calls from the staff page run as staff for an admin linked to an employee (worker/index.ts)
+  if (onStaffPage()) headers['x-pretrip-mode'] = 'staff';
   let payload: BodyInit | undefined;
   if (raw instanceof FormData) {
     payload = raw; // the browser sets the multipart content-type
@@ -229,10 +234,19 @@ const arrivePath = (tripId: string) => `/api/trip-activities/${encodeURIComponen
 export const getBranchArrival = async (tripId: string) => (await call<{ arrive: BranchArrival | null }>('GET', arrivePath(tripId))).arrive;
 export const stampBranchArrival = async (tripId: string) => (await call<{ arrive: BranchArrival | null }>('POST', arrivePath(tripId))).arrive;
 export const undoBranchArrival = async (tripId: string) => { await call('DELETE', arrivePath(tripId)); };
+const mileagePath = (tripId: string) => `/api/trip-activities/${encodeURIComponent(tripId)}/return-mileage`;
+export const getReturnMileage = (tripId: string) => call<ReturnMileageInfo>('GET', mileagePath(tripId));
+export const saveReturnMileage = (tripId: string, mileage: number, photo?: string) =>
+  call<ReturnMileageInfo>('PUT', mileagePath(tripId), { mileage, photo: photo || undefined });
+/** admin ends a work day the team forgot to end (end time = now, server clock) */
+export const adminEndWork = (tripId: string) =>
+  call<{ id: string; work_ended_at: string }>('POST', `/api/admin/trip-activities/${encodeURIComponent(tripId)}/end`, {});
 
 /* ---------- บันทึกเวลาร้านค้า (store-front photos of the team) ---------- */
 /** the server's store row (no picture addresses yet) */
-type StoreRowIn = Omit<StorePhoto, 'url' | 'equipment'> & { has_photo: boolean; equipment: Partial<Record<StoreEquipSlot, Omit<StoreEquipPhoto, 'url'>>> };
+type StoreRowIn = Omit<StorePhoto, 'url' | 'equipment' | 'safety'> & {
+  has_photo: boolean; equipment: Partial<Record<StoreEquipSlot, Omit<StoreEquipPhoto, 'url'>>>; safety?: Omit<StoreSafetyPhoto, 'url'>[] | null;
+};
 const spBase = (id: string) => `/api/store-photos/${encodeURIComponent(id)}`;
 /** picture addresses carry the time of the file, so a changed photo is fetched again */
 function withUrls(r: StoreRowIn): StorePhoto {
@@ -240,8 +254,9 @@ function withUrls(r: StoreRowIn): StorePhoto {
   for (const [slot, e] of Object.entries(r.equipment ?? {}) as [StoreEquipSlot, Omit<StoreEquipPhoto, 'url'>][]) {
     equipment[slot] = { ...e, url: `${spBase(r.id)}/equipment/${slot}?v=${encodeURIComponent(e.taken_at)}` };
   }
+  const safety = r.safety ? r.safety.map((x) => ({ ...x, url: `${spBase(r.id)}/safety/${x.id}` })) : null;
   const { has_photo, ...rest } = r;
-  return { ...rest, url: has_photo ? `${spBase(r.id)}/image?v=${encodeURIComponent(r.photo_replaced_at ?? r.taken_at)}` : '', equipment };
+  return { ...rest, url: has_photo ? `${spBase(r.id)}/image?v=${encodeURIComponent(r.photo_replaced_at ?? r.taken_at)}` : '', equipment, safety };
 }
 export async function listStorePhotos(): Promise<StorePhotoDay> {
   const r = await call<Omit<StorePhotoDay, 'rows'> & { rows: StoreRowIn[] }>('GET', '/api/store-photos');
@@ -252,6 +267,10 @@ export const replaceStorePhoto = async (id: string, blob: Blob) => withUrls(awai
 export const storeTimer = async (id: string, action: 'start' | 'end' | 'resume') => withUrls(await call<StoreRowIn>('POST', `${spBase(id)}/${action}`));
 export const putEquipmentPhoto = async (id: string, slot: StoreEquipSlot, blob: Blob) =>
   withUrls(await call<StoreRowIn>('PUT', `${spBase(id)}/equipment/${slot}`, undefined, blob));
+/** วางกรวย + หนุนล้อ: add one photo / delete one */
+export const addSafetyPhoto = async (id: string, blob: Blob) => withUrls(await call<StoreRowIn>('POST', `${spBase(id)}/safety`, undefined, blob));
+export const deleteSafetyPhoto = async (id: string, photoId: string) =>
+  withUrls(await call<StoreRowIn>('DELETE', `${spBase(id)}/safety/${encodeURIComponent(photoId)}`));
 export const deleteEquipmentPhoto = async (id: string, slot: StoreEquipSlot) => withUrls(await call<StoreRowIn>('DELETE', `${spBase(id)}/equipment/${slot}`));
 /** ประเภทร้าน + จำนวนลังที่ต้องส่ง */
 export const saveStoreInfo = async (id: string, info: { store_type: string | null; cases: number | null }) =>

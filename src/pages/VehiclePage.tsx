@@ -2,6 +2,7 @@ import { isMyCheck } from '../components/TodayChecks';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { notifyVehicleCheckChanged } from '../components/CheckStatus';
 import { useMe } from '../components/Auth';
+import { FEATURES } from '../lib/features';
 import { useMaster } from '../components/MasterContext';
 import { EmployeeSelect, PlateInput, ReadOnlyField, Seg, fromIso, thaiClock, thaiDay, useNow, useSignedUrls } from '../components/Fields';
 import { ConfirmButton } from '../components/ConfirmButton';
@@ -110,7 +111,11 @@ export function VehiclePage({ goPpe }: { goPpe?: () => void }) {
   return (
     <VehicleForm key={editing?.id ?? 'new'} initial={editing ? formFrom(editing) : undefined}
       onCancelEdit={editing ? () => { writeEdit(null); setEditing(null); } : undefined}
-      onSaved={(r) => { writeEdit(null); setEditing(null); setSummary(r); notifyVehicleCheckChanged(); }} />
+      onSaved={(r) => {
+        writeEdit(null); setEditing(null); setSummary(r); notifyVehicleCheckChanged();
+        // switch ppeFirst: the check goes to the admin after the crew's PPE, so go straight on to PPE (not when PPE is done already)
+        if (FEATURES.ppeFirst && goPpe && r && r.ppe_done !== true) goPpe();
+      }} />
   );
 }
 
@@ -430,7 +435,7 @@ function CheckSummary({ r, onPpe, onEdit, onRefresh }: {
           <div>
             <b>ไม่อนุมัติ</b>
             <span>เหตุผล: {r.reject_reason || '—'}</span>
-            <span className="sum-status-hint">กด "แก้ไขการตรวจคันนี้" แก้ตามเหตุผลแล้วส่งอีกครั้ง — สถานะจะกลับเป็นรออนุมัติ</span>
+            <span className="sum-status-hint">กด "แก้ไขการตรวจคันนี้" แก้แล้วส่งใหม่</span>
           </div>
           {refreshBtn}
         </div>
@@ -438,7 +443,8 @@ function CheckSummary({ r, onPpe, onEdit, onRefresh }: {
         <div className={`sum-status ${approved ? 'ok' : 'wait'}`} role="status">
           <span className="sum-icon" aria-hidden="true">{approved ? <CheckCircleIcon /> : <HourglassIcon />}</span>
           <div>
-            <b>{approved ? 'อนุมัติแล้ว' : 'ส่งข้อมูลแล้ว · รอการตรวจสอบ / รอการอนุมัติ'}</b>
+            <b>{approved ? 'อนุมัติแล้ว' : r.ppe_done === false ? 'ยังไม่ได้ตรวจ PPE' : 'ส่งข้อมูลแล้ว · รอการตรวจสอบ / รอการอนุมัติ'}</b>
+            {!approved && r.ppe_done === false && <span>ตรวจ PPE ให้ครบทีมก่อน แล้วจึงส่งให้หัวหน้าอนุมัติ</span>}
             {approved && <span>หัวหน้าตรวจสอบและอนุมัติแล้ว</span>}
           </div>
           {refreshBtn}

@@ -201,7 +201,7 @@ export function ComboText(props: {
               {r.label ?? r.value}
             </li>
           ))}
-          {rows.length === 1 && <li className="combo-empty">ไม่มีในรายการ — ใช้ "{props.value.trim()}" ค้นหา</li>}
+          {rows.length === 1 && <li className="combo-empty">ไม่มีในรายการ ใช้ "{props.value.trim()}" ค้นหา</li>}
         </ul>
       )}
     </div>
