@@ -7,7 +7,7 @@ import { failedDefects } from './api.cloudflare';
 import type {
   DeliveryAddIn, DeliveryBill, DeliveryImportResult, DeliveryImportStop, DeliveryRowIn, DeliveryStop, ListOpts, StoreVisitReportRow, StoreVisitSave, StoreVisitStatus,
   Defect, Employee, Master, PpeForm, PpeInspection, PpeResult, Vehicle, VehicleForm, VehicleInspection, VehResult, TripActivity,
-  StoreCancelReason, StoreEquipPhoto, StoreEquipSlot, StorePhoto, StorePhotoDay, MoneyHandover, BranchArrival, StoreLogDay, StoreLogReport,
+  StoreCancelReason, StoreEquipPhoto, StoreEquipSlot, StorePhoto, StorePhotoDay, MoneyHandover, BranchArrival, ReturnMileageInfo, StoreLogDay, StoreLogReport,
 } from './types';
 import { licenseStatus, type DriverLicense, type LicenseForm, type LicenseInfo, type LicenseRow } from './license';
 import { AREA_TYPES, CHECK_ITEMS, PHOTO_SLOTS, PPE_ITEMS, ROLES } from './seed';
@@ -224,10 +224,22 @@ export async function deleteEmployee(id: string) {
 /* ---------- vehicle inspections ---------- */
 export async function listVehicleInspections(opts: ListOpts) {
   await tick();
-  return load().veh
+  const db = load();
+  return db.veh
     .filter((r) => inRange(r.inspect_date, opts))
     .sort((a, b) => (a.inspect_date + (a.inspect_time ?? '')).localeCompare(b.inspect_date + (b.inspect_time ?? '')))
-    .map(vehSummary);
+    .map((r) => {
+      const crew = [r.dman_id, r.helper1_id, r.helper2_id].filter(Boolean);
+      const base = vehSummary(r);
+      const out = FEATURES.ppeFirst
+        ? { ...base, ppe_done: crew.every((e) => db.ppe.some((p) => p.inspect_date === r.inspect_date && p.employee_id === e)) }
+        : base;
+      if (!FEATURES.returnMileage) return out;
+      const vid = db.vehicles.find((v) => v.plate === r.plate)?.id;
+      const t = db.trips.find((x) => x.activity_date === r.inspect_date && x.vehicle_id === vid);
+      return { ...out, trip: t ? { id: t.id, work_started_at: t.work_started_at ?? null, work_ended_at: t.work_ended_at ?? null } : null,
+        ret: t ? rmInfo(t.id).ret : null };
+    });
 }
 
 /** admin: approve / undo approval (test mode: approver is "admin") */
@@ -364,6 +376,42 @@ export async function stampBranchArrival(tripId: string) {
   return baOut(m[tripId]);
 }
 export async function undoBranchArrival(tripId: string) { const m = baLoad(); delete m[tripId]; baSave(m); }
+/* ---------- เลขไมล์กลับถึงสาขา (test mode: localStorage) ---------- */
+const RM_KEY = 'pretrip-mock-return-mileage-v1';
+type RmRow = { mileage: number; photo: string; at: string };
+const rmLoad = (): Record<string, RmRow> => { try { return JSON.parse(localStorage.getItem(RM_KEY) ?? '{}') as Record<string, RmRow>; } catch { return {}; } };
+const rmSave = (m: Record<string, RmRow>) => { try { localStorage.setItem(RM_KEY, JSON.stringify(m)); } catch { /* memory only */ } };
+const rmStart = (tripId: string) => {
+  const db = load();
+  const t = db.trips.find((x) => x.id === tripId);
+  const plate = t ? db.vehicles.find((v) => v.id === t.vehicle_id)?.plate : undefined;
+  const vi = t ? db.veh.find((r) => r.inspect_date === t.activity_date && r.plate === plate) : undefined;
+  return vi?.mileage ?? null;
+};
+const rmInfo = (tripId: string): ReturnMileageInfo => {
+  const start = rmStart(tripId);
+  const r = rmLoad()[tripId];
+  return { start_mileage: start, ret: r ? { mileage: r.mileage, distance: start == null ? null : r.mileage - start, photo: r.photo, time: new Date(Date.parse(r.at) + 7 * 3_600_000).toISOString().slice(11, 16), by: 'โหมดทดสอบ' } : null };
+};
+export async function getReturnMileage(tripId: string) { return rmInfo(tripId); }
+export async function saveReturnMileage(tripId: string, mileage: number, photo?: string) {
+  const m = rmLoad();
+  const start = rmStart(tripId);
+  if (start != null && mileage < start) throw new Error(`เลขไมล์น้อยกว่าตอนตรวจรถเช้า (${start.toLocaleString('en-US')})`);
+  const p = photo || m[tripId]?.photo;
+  if (!p) throw new Error('ถ่ายรูปหน้าปัดเลขไมล์ก่อนบันทึก');
+  m[tripId] = { mileage, photo: p, at: new Date().toISOString() };
+  rmSave(m);
+  return rmInfo(tripId);
+}
+export async function adminEndWork(tripId: string) {
+  const t = load().trips.find((x) => x.id === tripId);
+  if (!t) throw new Error('ไม่พบบันทึกนี้');
+  if (t.work_ended_at) throw new Error('จบงานไปแล้ว');
+  t.work_ended_at = new Date().toISOString();
+  persist();
+  return { id: tripId, work_ended_at: t.work_ended_at };
+}
 
 /* ---------- บันทึกเวลาร้านค้า (test mode: rows in localStorage, pictures in IndexedDB) ---------- */
 const SP_KEY = 'pretrip-mock-store-photos-v1';
@@ -373,6 +421,7 @@ type SpRow = {
   store_type?: string | null; cases?: number | null;
   cancel?: { at: string; reason: StoreCancelReason; note: string } | null;
   equipment?: Partial<Record<StoreEquipSlot, { taken_at: string; path: string }>>;
+  safety?: { id: string; taken_at: string; path: string }[];
 };
 const spLoad = (): SpRow[] => { try { return JSON.parse(localStorage.getItem(SP_KEY) ?? '[]') as SpRow[]; } catch { return []; } };
 const spSave = (rows: SpRow[]) => { try { localStorage.setItem(SP_KEY, JSON.stringify(rows)); } catch { /* memory only */ } };
@@ -400,7 +449,7 @@ function spRules(plate: string, rows: SpRow[], exceptId = '', checkRunning = tru
   if (i >= 0) throw new Error(`ยังจับเวลาในร้านที่ ${i + 1} อยู่ — หยุดจับเวลาร้านนั้นก่อน`);
 }
 async function spOut(r: SpRow): Promise<StorePhoto> {
-  const paths = [...(r.path ? [r.path] : []), ...Object.values(r.equipment ?? {}).map((e) => e.path)];
+  const paths = [...(r.path ? [r.path] : []), ...Object.values(r.equipment ?? {}).map((e) => e.path), ...(r.safety ?? []).map((x) => x.path)];
   const urls = await signedUrls(paths);
   const equipment: StorePhoto['equipment'] = {};
   for (const [slot, e] of Object.entries(r.equipment ?? {}) as [StoreEquipSlot, { taken_at: string; path: string }][]) {
@@ -410,6 +459,7 @@ async function spOut(r: SpRow): Promise<StorePhoto> {
     id: r.id, taken_at: r.taken_at, time: spTime(r.taken_at), by: 'โหมดทดสอบ', url: r.path ? urls[r.path] ?? '' : '',
     cancel: r.cancel ? { ...r.cancel, time: spTime(r.cancel.at), by: 'โหมดทดสอบ' } : null,
     store_type: r.store_type ?? null, cases: r.cases ?? null, photo_replaced_at: r.photo_replaced_at ?? null, started_at: r.started_at ?? null, ended_at: r.ended_at ?? null, equipment,
+    safety: FEATURES.storeSafety ? (r.safety ?? []).map((x) => ({ id: x.id, taken_at: x.taken_at, time: spTime(x.taken_at), by: 'โหมดทดสอบ', url: urls[x.path] ?? '' })) : null,
   };
 }
 /** admin home → ข้อมูลเวลาร้านค้า (test mode): work days in the range, with their stores and money stamps */
@@ -458,7 +508,10 @@ export const replaceStorePhoto = (id: string, blob: Blob) => spChange(id, async 
 export const storeTimer = (id: string, action: 'start' | 'end' | 'resume') => spChange(id, (r) => {
   const now = new Date().toISOString();
   if (action !== 'end') spRules(r.plate, spLoad(), r.id);
-  if (action === 'start') { if (r.started_at) throw new Error('ร้านนี้เริ่มจับเวลาไปแล้ว'); r.started_at = now; }
+  if (action === 'start') {
+    if (r.started_at) throw new Error('ร้านนี้เริ่มจับเวลาไปแล้ว');
+    r.started_at = now;
+  }
   else if (action === 'end') { if (!r.started_at) throw new Error('ยังไม่ได้เริ่มจับเวลาในร้านนี้'); if (r.ended_at) throw new Error('ร้านนี้หยุดจับเวลาไปแล้ว'); r.ended_at = now; }
   else { if (!r.ended_at) throw new Error('ร้านนี้ยังจับเวลาอยู่'); r.ended_at = null; }
 });
@@ -493,6 +546,19 @@ export const deleteStoreFrontPhoto = (id: string) => spChange(id, async (r) => {
   if (!r.path) throw new Error('รูปหน้าร้านถูกลบไปแล้ว — กดรีเฟรช');
   await removePhotos([r.path]);
   r.path = null;
+});
+/** วางกรวย + หนุนล้อ (test mode): 1–10 photos, the timer does not wait for them */
+export const addSafetyPhoto = (id: string, blob: Blob) => spChange(id, async (r) => {
+  if ((r.safety?.length ?? 0) >= 10) throw new Error('ถ่ายรูปวางกรวยได้สูงสุด 10 รูปต่อร้าน');
+  const path = `stores/${today()}/${uuid()}.jpg`;
+  await idb('readwrite', (s) => s.put(blob, path));
+  r.safety = [...(r.safety ?? []), { id: uuid().replace(/-/g, ''), taken_at: new Date().toISOString(), path }];
+});
+export const deleteSafetyPhoto = (id: string, photoId: string) => spChange(id, async (r) => {
+  const old = r.safety?.find((x) => x.id === photoId);
+  if (!old) throw new Error('รูปนี้ถูกลบไปแล้ว — กดรีเฟรช');
+  await removePhotos([old.path]);
+  r.safety = (r.safety ?? []).filter((x) => x.id !== photoId);
 });
 export const putEquipmentPhoto = (id: string, slot: StoreEquipSlot, blob: Blob) => spChange(id, async (r) => {
   const old = r.equipment?.[slot];
@@ -641,6 +707,7 @@ export async function endWork(id: string) {
   const mine = spLoad().filter((x) => x.date === t.activity_date && x.plate === plate).sort((a, b) => a.taken_at.localeCompare(b.taken_at));
   const run = mine.findIndex((x) => x.started_at && !x.ended_at);
   if (run >= 0) throw new Error(`ยังจับเวลาในร้านที่ ${run + 1} อยู่ — หยุดจับเวลาร้านนั้นก่อน จึงจะจบงานได้`);
+  if (FEATURES.returnMileage && !rmLoad()[id]) throw new Error('บันทึกเลขไมล์กลับถึงสาขาก่อนจบงาน');
   t.work_ended_at = new Date().toISOString();
   persist();
   return { id, work_ended_at: t.work_ended_at };

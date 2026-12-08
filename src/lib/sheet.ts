@@ -9,7 +9,7 @@
 export async function readSheet(file: File): Promise<string[][]> {
   const name = file.name.toLowerCase();
   const buf = new Uint8Array(await file.arrayBuffer());
-  if (name.endsWith('.xls') && !isZip(buf)) throw new Error('ไฟล์ .xls แบบเก่ายังอ่านไม่ได้ — เปิดใน Excel แล้วบันทึกเป็น .xlsx หรือ CSV');
+  if (name.endsWith('.xls') && !isZip(buf)) throw new Error('ไฟล์ .xls แบบเก่ายังอ่านไม่ได้ เปิดใน Excel แล้วบันทึกเป็น .xlsx หรือ CSV');
   if (isZip(buf)) return readXlsx(buf);
   if (name.endsWith('.csv') || name.endsWith('.txt') || !name.includes('.')) return parseCsv(decodeText(buf));
   throw new Error('รองรับเฉพาะไฟล์ .xlsx และ .csv');
@@ -76,7 +76,7 @@ async function unzip(b: Uint8Array): Promise<Map<string, Uint8Array>> {
 }
 
 async function inflate(data: Uint8Array): Promise<Uint8Array> {
-  if (typeof DecompressionStream === 'undefined') throw new Error('เบราว์เซอร์นี้อ่านไฟล์ Excel ไม่ได้ — ใช้ไฟล์ CSV หรืออัปเดตเบราว์เซอร์');
+  if (typeof DecompressionStream === 'undefined') throw new Error('เบราว์เซอร์นี้อ่านไฟล์ Excel ไม่ได้ ใช้ไฟล์ CSV หรืออัปเดตเบราว์เซอร์');
   const stream = new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
   return new Uint8Array(await new Response(stream).arrayBuffer());
 }

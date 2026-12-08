@@ -9,6 +9,8 @@
  *   "กดผิด" brings it back. A cancelled store cannot change, and a running timer stops when it is cancelled.
  *   detail tap a store: change the store-front photo · timer inside the store (start / stop / stopped by mistake)
  *          · before / after photos of the fridge (ตู้เย็น) and the rack
+ *          · switch storeSafety: วางกรวย + หนุนล้อ photos (1–10) above the timer; the timer starts only with at least one,
+ *            and once it started the last one cannot be deleted
  *
  * Shown only when the storeLog feature switch is on (staging), see src/lib/features.ts.
  * API: worker/store-photo-routes.ts (tables store_photos + store_equipment_photos, migrations 0028–0029).
@@ -20,10 +22,11 @@ import { Lightbox } from '../components/Lightbox';
 import { RefreshButton } from '../components/RefreshButton';
 import { useToast } from '../components/Toast';
 import { NoCheckYet } from '../components/TodayChecks';
-import { addStorePhoto, cancelStore, deleteEquipmentPhoto, listStorePhotos, uncancelStore, saveStoreInfo, putEquipmentPhoto, replaceStorePhoto, storeTimer } from '../lib/api';
+import { addSafetyPhoto, addStorePhoto, cancelStore, deleteEquipmentPhoto, deleteSafetyPhoto, listStorePhotos, uncancelStore, saveStoreInfo, putEquipmentPhoto, replaceStorePhoto, storeTimer } from '../lib/api';
 import { shrinkImage } from '../lib/image';
 import type { StoreEquipSlot, StorePhoto, StorePhotoDay } from '../lib/types';
 import { CANCEL_REASONS, cancelText } from '../lib/storeLog';
+import { FEATURES } from '../lib/features';
 import { STORE_TYPES, storeTypeName, type StoreType } from '../lib/storeVisit';
 import { errMsg } from '../lib/utils';
 
@@ -34,6 +37,7 @@ const EQUIPMENT: { name: string; before: StoreEquipSlot; after: StoreEquipSlot }
 const SLOT_NAME: Record<StoreEquipSlot, string> = {
   fridge_before: 'ตู้เย็น · ก่อน', fridge_after: 'ตู้เย็น · หลัง', rack_before: 'Rack · ก่อน', rack_after: 'Rack · หลัง',
 };
+const SAFETY_MAX = 10;
 
 const thTime = (iso: string | null) => (iso ? new Date(Date.parse(iso) + 7 * 3_600_000).toISOString().slice(11, 16) : '');
 /** seconds → m:ss (or h:mm:ss) */
@@ -47,9 +51,10 @@ const secondsIn = (r: StorePhoto, now: number) =>
 /** time inside a stopped store: minutes, or m:ss under a minute */
 const inStore = (sec: number) => (sec < 60 ? clock(sec) : `${Math.round(sec / 60)} นาที`);
 const equipCount = (r: StorePhoto) => Object.keys(r.equipment ?? {}).length;
+const safetyCount = (r: StorePhoto) => r.safety?.length ?? 0;
 
 /** what the hidden camera input is for this time */
-type Target = { kind: 'add' } | { kind: 'front'; id: string } | { kind: 'equip'; id: string; slot: StoreEquipSlot };
+type Target = { kind: 'add' } | { kind: 'front'; id: string } | { kind: 'equip'; id: string; slot: StoreEquipSlot } | { kind: 'safety'; id: string };
 
 export function StoreTimeLogPage({ goVehicle, goWork }: { goVehicle?: () => void; goWork?: () => void }) {
   const toast = useToast();
@@ -70,8 +75,8 @@ export function StoreTimeLogPage({ goVehicle, goWork }: { goVehicle?: () => void
   }, []);
   useEffect(() => { void reload(); }, [reload]);
 
-  // a running timer ticks every second
-  const running = !!day?.rows.some((r) => r.started_at && !r.ended_at);
+  // a running timer ticks every second (workStamp shows time stamps only, no ticking)
+  const running = !FEATURES.workStamp && !!day?.rows.some((r) => r.started_at && !r.ended_at);
   useEffect(() => {
     if (!running) return;
     const t = window.setInterval(() => setNow(Date.now()), 1000);
@@ -99,6 +104,9 @@ export function StoreTimeLogPage({ goVehicle, goWork }: { goVehicle?: () => void
       } else if (t.kind === 'front') {
         merge(await replaceStorePhoto(t.id, blob));
         toast('เปลี่ยนรูปหน้าร้านแล้ว');
+      } else if (t.kind === 'safety') {
+        merge(await addSafetyPhoto(t.id, blob));
+        toast('บันทึกรูปวางกรวยแล้ว');
       } else {
         merge(await putEquipmentPhoto(t.id, t.slot, blob));
         toast(`บันทึกรูป ${SLOT_NAME[t.slot]} แล้ว`);
@@ -140,6 +148,20 @@ export function StoreTimeLogPage({ goVehicle, goWork }: { goVehicle?: () => void
     }
   }
 
+  /** "ลบ" one วางกรวย photo (tap twice) */
+  async function onDeleteSafety(id: string, photoId: string) {
+    setBusy(`del-${photoId}`);
+    try {
+      merge(await deleteSafetyPhoto(id, photoId));
+      toast('ลบรูปวางกรวยแล้ว');
+    } catch (e) {
+      toast('ลบไม่สำเร็จ: ' + errMsg(e));
+      void reload();
+    } finally {
+      setBusy('');
+    }
+  }
+
   /** the two buttons under every photo: ถ่ายใหม่ · ลบ */
   const photoActions = (retake: () => void, del: () => void, delText: string, busyKey: string, off = false) => (
     <div className="sl-actions">
@@ -149,6 +171,26 @@ export function StoreTimeLogPage({ goVehicle, goWork }: { goVehicle?: () => void
       <ConfirmButton className="btn ghost sm sl-del" disabled={!!busy || locked || off} onConfirm={del} confirmText={delText}>ลบ</ConfirmButton>
     </div>
   );
+  /** one equipment photo slot: picture, time, then ถ่าย / ถ่ายใหม่ · ลบ */
+  const photoCell = (r: StorePhoto, slot: StoreEquipSlot, label: string, off: boolean, zoomTo: (url: string) => void) => {
+    const e = r.equipment[slot];
+    const take = () => camera({ kind: 'equip', id: r.id, slot });
+    return (
+      <div key={slot} className="sl-equip-cell">
+        <span className="note">{label}</span>
+        <button type="button" className="sl-equip-img" disabled={!e} onClick={() => e && zoomTo(e.url)}
+          aria-label={e ? `ดูรูป ${SLOT_NAME[slot]}` : `ยังไม่มีรูป ${SLOT_NAME[slot]}`}>
+          {e ? <img src={e.url} alt={SLOT_NAME[slot]} loading="lazy" /> : <span className="note">ยังไม่มีรูป</span>}
+        </button>
+        {e && <span className="note">{e.time} น. · {e.by}</span>}
+        {e ? photoActions(take, () => void onDelete(r.id, slot), 'แตะอีกครั้งเพื่อลบรูป', slot, off) : (
+          <button type="button" className="btn sm" disabled={!!busy || off} onClick={take}>
+            <span className="ii" aria-hidden><CameraIcon /></span>{busy === slot ? 'กำลังบันทึก…' : `ถ่ายรูป${label}`}
+          </button>
+        )}
+      </div>
+    );
+  };
   /** store-front photo: ถ่ายใหม่ (or ถ่ายรูปหน้าร้าน when there is none) */
   const frontButton = (r: StorePhoto) => (
     <button type="button" className={`btn sm${r.url ? ' ghost' : ''}`} disabled={!!busy || locked || !!r.cancel} onClick={() => camera({ kind: 'front', id: r.id })}>
@@ -206,10 +248,40 @@ export function StoreTimeLogPage({ goVehicle, goWork }: { goVehicle?: () => void
     const sec = secondsIn(r, now);
     const otherRunning = runIdx >= 0 && runIdx !== idx;
     const rl = locked || !!r.cancel; // a cancelled store cannot change
-    const photos = [...(r.url ? [{ url: r.url, caption: `ร้านที่ ${n} · หน้าร้าน` }] : []),
+    const photos = [...(r.url ? [{ url: r.url, title: 'รูปหน้าร้าน', caption: `ร้านที่ ${n}` }] : []),
       ...(Object.entries(r.equipment) as [StoreEquipSlot, { url: string; time: string; by: string }][])
-        .map(([s, e]) => ({ url: e.url, caption: `ร้านที่ ${n} · ${SLOT_NAME[s]} · ${e.time} น. · ${e.by}` }))];
+        .map(([s, e]) => ({ url: e.url, title: `รูป${SLOT_NAME[s].replace(' · ', ' ')}จัดของ`, caption: `ร้านที่ ${n} · ${e.time} น. · ${e.by}` })),
+      ...(r.safety ?? []).map((x, k) => ({ url: x.url, title: `วางกรวยและหนุนล้อ รูปที่ ${k + 1}`, caption: `ร้านที่ ${n} · ${x.time} น. · ${x.by}` }))];
     const zoomTo = (url: string) => setZoom({ photos, start: Math.max(0, photos.findIndex((p) => p.url === url)) });
+    // วางกรวย + หนุนล้อ: highlighted until the first photo; the timer does not wait for it
+    const needSafety = FEATURES.storeSafety && !r.cancel && safetyCount(r) === 0;
+    const safetyBox = FEATURES.storeSafety && !r.cancel && (
+      <div className={`sl-safety${needSafety ? '' : ' done'}`}>
+        <div className="row spread">
+          <h3 className="flush">วางกรวยและหนุนล้อ</h3>
+          <span className="note">{safetyCount(r)} รูป</span>
+        </div>
+        <span className="note">ถ่ายรูปให้เห็นกรวยและหมอนหนุนล้อ ถ่ายได้หลายรูป</span>
+        {safetyCount(r) > 0 && (
+          <div className="sl-safety-grid">
+            {(r.safety ?? []).map((x, k) => (
+              <div key={x.id} className="sl-equip-cell">
+                <button type="button" className="sl-equip-img" onClick={() => zoomTo(x.url)} aria-label={`ดูรูปวางกรวย ${k + 1}`}>
+                  <img src={x.url} alt={`วางกรวย ${k + 1}`} loading="lazy" />
+                </button>
+                <span className="note">{x.time} น. · {x.by}</span>
+                <ConfirmButton className="btn ghost sm sl-del" disabled={!!busy || rl}
+                  onConfirm={() => void onDeleteSafety(r.id, x.id)} confirmText="แตะอีกครั้งเพื่อลบ">ลบ</ConfirmButton>
+              </div>
+            ))}
+          </div>
+        )}
+        <button type="button" className={`btn${needSafety ? '' : ' ghost'}`} disabled={!!busy || rl || safetyCount(r) >= SAFETY_MAX}
+          onClick={() => camera({ kind: 'safety', id: r.id })}>
+          <span className="ii" aria-hidden><CameraIcon /></span>{busy === 'safety' ? 'กำลังบันทึก…' : safetyCount(r) ? 'ถ่ายเพิ่ม' : 'ถ่ายรูปวางกรวย'}
+        </button>
+      </div>
+    );
     return (
       <section className="panel sl">
         {input}
@@ -232,26 +304,51 @@ export function StoreTimeLogPage({ goVehicle, goWork }: { goVehicle?: () => void
         {r.cancel && cancelBox(r, n)}
 
         <div className="sl-timer">
-          <span className="note">เวลาในร้าน</span>
-          <b className="mono sl-clock" role="timer" aria-live="off">{clock(sec)}</b>
-          <span className="note">
-            {!r.started_at ? 'ยังไม่ได้เริ่มจับเวลา'
-              : r.ended_at ? `เริ่ม ${thTime(r.started_at)} – หยุด ${thTime(r.ended_at)} น. · ${inStore(sec)}`
-                : `เริ่มเมื่อ ${thTime(r.started_at)} น. · กำลังจับเวลา`}
-          </span>
-          {!r.started_at && (
-            <button type="button" className="btn sl-big" disabled={!!busy || rl || otherRunning} onClick={() => void onTimer(r.id, 'start')}>▶ เริ่มจับเวลาในร้าน</button>
-          )}
-          {r.started_at && !r.ended_at && (
-            <button type="button" className="btn sl-big dark" disabled={!!busy || rl} onClick={() => void onTimer(r.id, 'end')}>■ หยุดจับเวลา</button>
+          {FEATURES.workStamp ? (
+            <>
+              {/* workStamp: start and stop side by side, each a time stamp once pressed (like เริ่มงาน / จบงาน) */}
+              <span className="note">เวลาในร้าน{r.started_at && r.ended_at ? ` ${inStore(sec)}` : ''}</span>
+              <div className="work-stamps">
+                {r.started_at ? (
+                  <div className="work-stamp start"><span>เริ่ม</span><b>{thTime(r.started_at)} น.</b></div>
+                ) : (
+                  <button type="button" className="btn work-btn start" disabled={!!busy || rl || otherRunning} onClick={() => void onTimer(r.id, 'start')}>▶ เริ่มจับเวลา</button>
+                )}
+                {!r.started_at ? (
+                  <button type="button" className="btn work-btn end" disabled>■ หยุดจับเวลา</button>
+                ) : r.ended_at ? (
+                  <div className="work-stamp end"><span>หยุด</span><b>{thTime(r.ended_at)} น.</b></div>
+                ) : (
+                  <button type="button" className="btn work-btn end" disabled={!!busy || rl} onClick={() => void onTimer(r.id, 'end')}>■ หยุดจับเวลา</button>
+                )}
+              </div>
+            </>
+          ) : (
+            <>
+              <span className="note">เวลาในร้าน</span>
+              <b className="mono sl-clock" role="timer" aria-live="off">{clock(sec)}</b>
+              <span className="note">
+                {!r.started_at ? 'ยังไม่ได้เริ่มจับเวลา'
+                  : r.ended_at ? `เริ่ม ${thTime(r.started_at)} – หยุด ${thTime(r.ended_at)} น. · ${inStore(sec)}`
+                    : `เริ่มเมื่อ ${thTime(r.started_at)} น. · กำลังจับเวลา`}
+              </span>
+              {!r.started_at && (
+                <button type="button" className="btn sl-big" disabled={!!busy || rl || otherRunning} onClick={() => void onTimer(r.id, 'start')}>▶ เริ่มจับเวลาในร้าน</button>
+              )}
+              {r.started_at && !r.ended_at && (
+                <button type="button" className="btn sl-big dark" disabled={!!busy || rl} onClick={() => void onTimer(r.id, 'end')}>■ หยุดจับเวลา</button>
+              )}
+            </>
           )}
           {!rl && otherRunning && !(r.started_at && !r.ended_at) && (
             <span className="sl-wait">ยังจับเวลาร้านที่ {runIdx + 1} อยู่</span>
           )}
           {r.ended_at && (
-            <button type="button" className="btn ghost" disabled={!!busy || rl || otherRunning} onClick={() => void onTimer(r.id, 'resume')}>กดหยุดผิด — จับเวลาต่อ</button>
+            <button type="button" className="btn ghost" disabled={!!busy || rl || otherRunning} onClick={() => void onTimer(r.id, 'resume')}>กดหยุดผิด จับเวลาต่อ</button>
           )}
         </div>
+
+        {safetyBox}
 
         <StoreInfo key={r.id} r={r} disabled={!!busy || rl} onSaved={merge} />
 
@@ -261,24 +358,7 @@ export function StoreTimeLogPage({ goVehicle, goWork }: { goVehicle?: () => void
             <div key={g.name} className="sl-equip-row">
               <b>{g.name}</b>
               <div className="sl-equip-pair">
-                {([['ก่อน', g.before], ['หลัง', g.after]] as const).map(([label, slot]) => {
-                  const e = r.equipment[slot];
-                  return (
-                    <div key={slot} className="sl-equip-cell">
-                      <span className="note">{label}</span>
-                      <button type="button" className="sl-equip-img" disabled={!e} onClick={() => e && zoomTo(e.url)}
-                        aria-label={e ? `ดูรูป ${SLOT_NAME[slot]}` : `ยังไม่มีรูป ${SLOT_NAME[slot]}`}>
-                        {e ? <img src={e.url} alt={SLOT_NAME[slot]} loading="lazy" /> : <span className="note">ยังไม่มีรูป</span>}
-                      </button>
-                      {e && <span className="note">{e.time} น. · {e.by}</span>}
-                      {e ? photoActions(() => camera({ kind: 'equip', id: r.id, slot }), () => void onDelete(r.id, slot), 'แตะอีกครั้งเพื่อลบรูป', slot, rl) : (
-                        <button type="button" className="btn sm" disabled={!!busy || rl} onClick={() => camera({ kind: 'equip', id: r.id, slot })}>
-                          <span className="ii" aria-hidden><CameraIcon /></span>{busy === slot ? 'กำลังบันทึก…' : `ถ่ายรูป${label}`}
-                        </button>
-                      )}
-                    </div>
-                  );
-                })}
+                {([['ก่อน', g.before], ['หลัง', g.after]] as const).map(([label, slot]) => photoCell(r, slot, label, rl, zoomTo))}
               </div>
             </div>
           ))}
@@ -323,8 +403,10 @@ export function StoreTimeLogPage({ goVehicle, goWork }: { goVehicle?: () => void
                     <span className="sl-chips">
                       {r.cancel && <span className="sl-chip cancel">ยกเลิก · {cancelText(r.cancel)}</span>}
                       <span className={`sl-chip ${r.started_at && !r.ended_at ? 'live' : r.ended_at ? 'done' : ''}`}>
-                        {!r.started_at ? 'ยังไม่จับเวลา' : r.ended_at ? `ในร้าน ${inStore(sec)}` : `● กำลังจับเวลา ${clock(sec)}`}
+                        {!r.started_at ? 'ยังไม่จับเวลา' : r.ended_at ? `ในร้าน ${inStore(sec)}`
+                          : FEATURES.workStamp ? `● เริ่ม ${thTime(r.started_at)} น.` : `● กำลังจับเวลา ${clock(sec)}`}
                       </span>
+                      {FEATURES.storeSafety && !r.cancel && <span className={`sl-chip ${safetyCount(r) ? 'done' : ''}`}>วางกรวย {safetyCount(r)} รูป</span>}
                       <span className={`sl-chip ${equipCount(r) === 4 ? 'done' : ''}`}>รูปอุปกรณ์ {equipCount(r)}/4</span>
                       {r.store_type && <span className="sl-chip">{storeTypeName(r.store_type as StoreType)}</span>}
                       {r.cases !== null && <span className="sl-chip">{r.cases} ลัง</span>}
@@ -424,7 +506,7 @@ function StoreCancelBox({ r, n, disabled, onChanged }: { r: StorePhoto; n: numbe
       <div className="sl-cancelled" role="status">
         <span><b>ยกเลิกร้านที่ {n}</b> · {cancelText(r.cancel)} <span className="note">· {r.cancel.time} น. โดย {r.cancel.by}</span></span>
         <ConfirmButton className="btn ghost sm" disabled={disabled || saving} confirmText="แตะอีกครั้งเพื่อกลับมาส่งร้านนี้"
-          onConfirm={() => void send(() => uncancelStore(r.id), `ร้านที่ ${n} กลับมาอยู่ในรายการส่งแล้ว`)}>กดผิด — กลับมาส่งร้านนี้</ConfirmButton>
+          onConfirm={() => void send(() => uncancelStore(r.id), `ร้านที่ ${n} กลับมาอยู่ในรายการส่งแล้ว`)}>กดผิด กลับมาส่งร้านนี้</ConfirmButton>
       </div>
     );
   }
@@ -433,7 +515,7 @@ function StoreCancelBox({ r, n, disabled, onChanged }: { r: StorePhoto; n: numbe
   }
   return (
     <div className="sl-cancel-form">
-      <b>ยกเลิกร้านที่ {n} — เลือกเหตุผล</b>
+      <b>ยกเลิกร้านที่ {n}: เลือกเหตุผล</b>
       <div className="sl-reasons" role="radiogroup" aria-label="เหตุผลที่ยกเลิกร้าน">
         {CANCEL_REASONS.map((x) => (
           <button key={x.code} type="button" role="radio" aria-checked={reason === x.code}

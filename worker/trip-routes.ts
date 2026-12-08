@@ -6,7 +6,7 @@
  * Store timer (store_visits, migration 0025): "จบงาน" is refused while a store is still being delivered / not saved,
  * and a record with store statuses cannot be deleted (the database enforces both too).
  */
-import { requireStaff } from './auth';
+import { requireRole, requireStaff } from './auth';
 import { bad, conflict, json, notFound, readJson } from './http';
 import { NOW_SQL, assertMyCheck, audit, dateFilter, findVehicleByPlate, parse, type CheckOwner, type Ctx } from './routes';
 import { plate, todayTH } from './validate';
@@ -108,7 +108,7 @@ export async function endWork({ env, actor, params }: Ctx) {
        FROM store_visits sv JOIN delivery_plan p ON p.id = sv.plan_id JOIN stores s ON s.id = p.store_id
       WHERE sv.trip_activity_id = ?1 AND sv.status = 'open'`,
   ).bind(id).first<{ store: string }>();
-  if (open) throw conflict(`ยังส่ง ${open.store} ไม่เสร็จ — จบร้านนั้นและบันทึกก่อน จึงจะจบงานได้`);
+  if (open) throw conflict(`ยังส่ง ${open.store} ไม่เสร็จ จบร้านนั้นและบันทึกก่อน จึงจะจบงานได้`);
   // บันทึกเวลาร้านค้า (store_photos, only where FEATURE_STORE_LOG is on): a store whose timer still runs blocks "จบงาน"
   if (env.FEATURE_STORE_LOG === '1') {
     const running = await env.DB.prepare(
@@ -117,6 +117,11 @@ export async function endWork({ env, actor, params }: Ctx) {
         WHERE t.id = ?1 AND p.started_at IS NOT NULL AND p.ended_at IS NULL LIMIT 1`,
     ).bind(id).first<{ n: number }>();
     if (running) throw conflict(`ยังจับเวลาร้านที่ ${running.n} อยู่`);
+  }
+  // เลขไมล์กลับถึงสาขา (switch FEATURE_RETURN_MILEAGE): needed before "จบงาน" (checked after the store rules)
+  if (env.FEATURE_RETURN_MILEAGE === '1'
+    && !(await env.DB.prepare(`SELECT 1 AS x FROM trip_return_mileages WHERE trip_activity_id = ?1`).bind(id).first())) {
+    throw conflict('บันทึกเลขไมล์กลับถึงสาขาก่อนจบงาน');
   }
   const now = new Date().toISOString();
   await env.DB.batch([
@@ -127,4 +132,56 @@ export async function endWork({ env, actor, params }: Ctx) {
     audit(env, actor, 'update', 'trip_activities', id, { work_ended_at: now }),
   ]);
   return json({ id, work_ended_at: now });
+}
+
+/**
+ * POST /api/admin/trip-activities/:id/end — admin ends a work day the team forgot to end (switch FEATURE_RETURN_MILEAGE).
+ * The end time is the last thing the team saved that day (store arrival / timer stop / cancel / photos, ถึงสาขา,
+ * ส่งมอบเงิน, เลขไมล์กลับ); with nothing after the start: now for today, the start (0 minutes) for an earlier day.
+ * No return mileage needed. The only rule: a store whose timer still runs keeps it refused.
+ */
+export async function adminEndWork({ env, actor, params }: Ctx) {
+  if (env.FEATURE_RETURN_MILEAGE !== '1') throw notFound('ไม่พบ API นี้');
+  requireRole(actor, 'admin');
+  const id = decodeURIComponent(params[0]);
+  const cur = await env.DB.prepare(
+    `SELECT t.activity_date, t.work_started_at, t.work_ended_at, v.plate FROM trip_activities t JOIN vehicles v ON v.id = t.vehicle_id WHERE t.id = ?1`,
+  ).bind(id).first<{ activity_date: string; work_started_at: string | null; work_ended_at: string | null; plate: string }>();
+  if (!cur) throw notFound('ไม่พบบันทึกนี้');
+  if (!cur.work_started_at) throw bad('ยังไม่ได้เริ่มการทำงาน');
+  if (cur.work_ended_at) throw conflict('จบงานไปแล้ว');
+  if (env.FEATURE_STORE_LOG === '1') {
+    const running = await env.DB.prepare(
+      `SELECT 1 AS x FROM trip_activities t JOIN store_photos p ON p.photo_date = t.activity_date AND p.vehicle_id = t.vehicle_id
+        WHERE t.id = ?1 AND p.started_at IS NOT NULL AND p.ended_at IS NULL LIMIT 1`,
+    ).bind(id).first();
+    if (running) throw conflict('ยังมีร้านที่จับเวลาค้างอยู่');
+  }
+  // end time = the last thing the team saved that day (not the moment the admin presses), so hours stay true;
+  // nothing saved after the start: now for today, the start itself (0 minutes) for an earlier day
+  // one scalar per source (D1 refuses a long UNION: "too many terms in compound SELECT")
+  const parts: string[] = [];
+  if (env.FEATURE_STORE_LOG === '1') {
+    parts.push(`(SELECT max(max(coalesce(p.ended_at, ''), p.taken_at, coalesce(p.cancelled_at, ''))) FROM store_photos p
+                  WHERE p.photo_date = t.activity_date AND p.vehicle_id = t.vehicle_id)`,
+      `(SELECT max(q.taken_at) FROM store_equipment_photos q JOIN store_photos p ON p.id = q.store_photo_id
+         WHERE p.photo_date = t.activity_date AND p.vehicle_id = t.vehicle_id)`);
+    if (env.FEATURE_STORE_SAFETY === '1') parts.push(`(SELECT max(w.taken_at) FROM store_safety_photos w JOIN store_photos p ON p.id = w.store_photo_id
+         WHERE p.photo_date = t.activity_date AND p.vehicle_id = t.vehicle_id)`);
+  }
+  if (env.FEATURE_MONEY_HANDOVER === '1') parts.push('(SELECT handed_at FROM trip_money_handovers WHERE trip_activity_id = t.id)');
+  if (env.FEATURE_BRANCH_ARRIVAL === '1') parts.push('(SELECT arrived_at FROM trip_branch_arrivals WHERE trip_activity_id = t.id)');
+  parts.push('(SELECT recorded_at FROM trip_return_mileages WHERE trip_activity_id = t.id)');
+  const last = await env.DB.prepare(
+    `SELECT nullif(max('', ${parts.map((x) => `coalesce(${x}, '')`).join(', ')}), '') AS last FROM trip_activities t WHERE t.id = ?1`,
+  ).bind(id).first<string | null>('last');
+  const end = last && last > cur.work_started_at ? last : cur.activity_date === todayTH() ? new Date().toISOString() : cur.work_started_at;
+  await env.DB.batch([
+    env.DB.prepare(
+      `UPDATE trip_activities SET work_ended_at = ?2, work_ended_by = ?3, updated_by = ?3, updated_at = ${NOW_SQL}
+       WHERE id = ?1 AND work_ended_at IS NULL`,
+    ).bind(id, end, actor.id),
+    audit(env, actor, 'update', 'trip_activities', id, { work_ended_at: end, by_admin: true }),
+  ]);
+  return json({ id, work_ended_at: end });
 }

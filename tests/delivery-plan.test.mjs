@@ -23,8 +23,12 @@ import { join } from 'node:path';
 
 const PORT = 8787;
 const BASE = `http://127.0.0.1:${PORT}`;
-/** SWITCHES_OFF=1 → the Worker runs like the live site: PPE team photo and ถึงสาขา switched off */
+/** SWITCHES_OFF=1 → the Worker runs like the live site: PPE team photo, ถึงสาขา and เลขไมล์กลับ switched off */
 const SWITCHES_OFF = process.env.SWITCHES_OFF === '1';
+/** วางกรวย + หนุนล้อ photos before the store timer (FEATURE_STORE_SAFETY, migration 0038) */
+const SAFETY_ON = !SWITCHES_OFF;
+/** โหมดพนักงาน: an admin linked to an employee works on the staff page as staff (FEATURE_STAFF_MODE) */
+const STAFF_MODE_ON = !SWITCHES_OFF;
 
 // the local Worker drops idle keep-alive sockets while a slow `wrangler d1 execute` runs between requests;
 // fetch then fails at once with ECONNRESET before the request reaches the Worker, so send it again once
@@ -80,7 +84,7 @@ let worker = null;
 function startWorker() {
   return new Promise((resolve, reject) => {
     worker = spawn(win ? 'npx.cmd' : 'npx', ['wrangler', 'dev', '--port', String(PORT), '--local-upstream', `127.0.0.1:${PORT}`, '--upstream-protocol', 'http',
-      ...(SWITCHES_OFF ? ['--var', 'FEATURE_PPE_PHOTO:0', '--var', 'FEATURE_BRANCH_ARRIVAL:0'] : [])], { shell: win, stdio: ['ignore', 'pipe', 'pipe'] });
+      ...(SWITCHES_OFF ? ['--var', 'FEATURE_PPE_PHOTO:0', '--var', 'FEATURE_BRANCH_ARRIVAL:0', '--var', 'FEATURE_RETURN_MILEAGE:0', '--var', 'FEATURE_PPE_FIRST:0', '--var', 'FEATURE_STORE_SAFETY:0', '--var', 'FEATURE_STAFF_MODE:0'] : [])], { shell: win, stdio: ['ignore', 'pipe', 'pipe'] });
     const timer = setTimeout(() => reject(new Error('wrangler dev did not start within 90 s')), 90_000);
     // WORKER_LOG=<file>: keep the local Worker's output (for a crash during the tests)
     const log = process.env.WORKER_LOG;
@@ -156,12 +160,16 @@ function cleanup() {
     for (const k of keys.filter(Boolean)) { try { wrangler(['r2', 'object', 'delete', `pretrip-inspection-photos/${k}`, '--local']); } catch { /* already gone */ } }
     created.ppe = false; created.photos = [];
   }
+  // dashboard photos uploaded by the return-mileage tests (their rows go with the ZT- work records below)
+  for (const k of created.odo ?? []) { try { wrangler(['r2', 'object', 'delete', `pretrip-inspection-photos/${k}`, '--local']); } catch { /* already gone */ } }
+  created.odo = [];
   // store photos made by the tests: the rows, then their files in the LOCAL R2
   // work records started by the store-photo tests (on a real test vehicle, not ZT-)
   if (created.trips.length) { sql(`DELETE FROM trip_activities WHERE id IN (${created.trips.map(q).join(',')})`); created.trips = []; }
   const sp = created.storePhotos.map(q).join(',');
   if (sp) {
-    const keys = sql(`SELECT r2_key FROM store_photos WHERE id IN (${sp}) AND r2_key IS NOT NULL UNION ALL SELECT r2_key FROM store_equipment_photos WHERE store_photo_id IN (${sp})`).map((x) => x.r2_key);
+    const keys = sql(`SELECT r2_key FROM store_photos WHERE id IN (${sp}) AND r2_key IS NOT NULL UNION ALL SELECT r2_key FROM store_equipment_photos WHERE store_photo_id IN (${sp})
+                      UNION ALL SELECT r2_key FROM store_safety_photos WHERE store_photo_id IN (${sp})`).map((x) => x.r2_key);
     sql(`DELETE FROM store_photos WHERE id IN (${sp})`);
     for (const k of keys) { try { wrangler(['r2', 'object', 'delete', `pretrip-inspection-photos/${k}`, '--local']); } catch { /* already gone */ } }
     created.storePhotos = [];
@@ -180,6 +188,9 @@ function cleanup() {
        DELETE FROM vehicles WHERE plate LIKE 'ZT-%';
        DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE employee_id LIKE 'ZT-%');
        DELETE FROM user_consents WHERE user_id IN (SELECT id FROM users WHERE employee_id LIKE 'ZT-%');
+       DELETE FROM sessions WHERE user_id = 'zt-admin1';
+       DELETE FROM user_consents WHERE user_id = 'zt-admin1';
+       DELETE FROM users WHERE id = 'zt-admin1';
        DELETE FROM users WHERE employee_id LIKE 'ZT-%';
        DELETE FROM employees WHERE id LIKE 'ZT-%';
        DELETE FROM sessions WHERE user_agent = ${q(UA)};`);
@@ -402,6 +413,7 @@ async function timerTests(admin, staff, other) {
   check("another team cannot delete this vehicle's work record (403)", r.st === 403, r);
   r = await staff('DELETE', `/api/trip-activities/${tripId}`);
   check('a work record with store statuses cannot be deleted', r.st === 409, r);
+  giveMileage(tripId);
   r = await staff('POST', `/api/trip-activities/${tripId}/end`, {});
   check('"จบงาน" works once no store is open', r.st === 200, r);
   r = await staff('POST', '/api/store-visits/start', { plan_id: C });
@@ -435,6 +447,11 @@ async function timerTests(admin, staff, other) {
   r = await admin('GET', '/api/reports/employee-monthly.json');
   check('admin can download a report', r.st === 200 && Array.isArray(r.j), r.st);
 }
+
+/** เลขไมล์กลับ (switch on): "จบงาน" needs one — older tests write it straight to the database first */
+const giveMileage = (tripId) => {
+  if (!SWITCHES_OFF) sql(`INSERT OR IGNORE INTO trip_return_mileages (trip_activity_id, mileage, r2_key, recorded_at) VALUES (${q(tripId)}, 9999999, ${q('zt-odometer-' + tripId)}, ${q(new Date().toISOString())})`);
+};
 
 /** every active check item = ผ่าน (a vehicle check must answer them all) */
 let ACTIVE_ITEMS = [];
@@ -493,9 +510,10 @@ async function vehicleCheckTests(staff) {
   const tcRow = mine ? r.j?.find?.((x) => x.id === mine.id) : null;
   if (mine) sql(`UPDATE vehicle_inspections SET created_by = 'staff1' WHERE id = ${q(mine.id)}`);
   sql(`UPDATE vehicle_inspections SET helper1_id = ${tcHelper ? q(tcHelper) : 'NULL'}, created_by = ${tcOwner ? q(tcOwner) : 'NULL'} WHERE id = 'zt-timer-check'`);
-  const who = sql(`SELECT (SELECT coalesce(nullif(u.display_name, ''), e.name, u.id) FROM users u LEFT JOIN employees e ON e.id = u.employee_id WHERE u.id = 'staff1') b`)[0];
-  check('list shows who edited last; an admin account shows no name', tcRow?.created_by === 'super1' && tcRow?.updated_by === 'staff1'
-    && tcRow?.created_by_name === null && tcRow?.updated_by_name === who.b, tcRow && { c: tcRow.created_by_name, u: tcRow.updated_by_name, who });
+  const who = sql(`SELECT (SELECT coalesce(nullif(u.display_name, ''), e.name, u.id) FROM users u LEFT JOIN employees e ON e.id = u.employee_id WHERE u.id = 'staff1') b,
+                          (SELECT coalesce(nullif(u.display_name, ''), e.name, u.id) FROM users u LEFT JOIN employees e ON e.id = u.employee_id WHERE u.id = 'super1') a`)[0];
+  check('list shows who saved and who edited last (any account)', tcRow?.created_by === 'super1' && tcRow?.updated_by === 'staff1'
+    && tcRow?.created_by_name === who.a && tcRow?.updated_by_name === who.b, tcRow && { c: tcRow.created_by_name, u: tcRow.updated_by_name, who });
   let e = dbErr(`INSERT INTO vehicle_inspections (id, inspect_date, vehicle_id, dman_id, created_by) VALUES ('zt-vc-nomile', ${q(TODAY)}, 'zt-veh-c2', 'EMP04', NULL)`);
   check('the database refuses a check without mileage (MILEAGE_REQUIRED)', e.includes('MILEAGE_REQUIRED'), e);
   e = dbErr(`INSERT INTO vehicle_inspections (id, inspect_date, vehicle_id, mileage, dman_id, created_by) VALUES ('zt-vc-two', ${q(TODAY)}, 'zt-veh-c2', 1, 'EMP04', 'super1')`);
@@ -594,8 +612,8 @@ async function storePhotoTests(admin, staffToken, otherToken) {
   check('database refuses a photo on another day than its check', /STORE_PHOTO_MISMATCH/.test(bad), bad);
 
   // inside the store: change the front photo, timer, before / after photos of the fridge and the rack
-  const put = async (token, path, body = jpg) => {
-    const x = await fetch(`${BASE}/api/store-photos/${id}${path}`, {
+  const put = async (token, path, body = jpg, sid = id) => {
+    const x = await fetch(`${BASE}/api/store-photos/${sid}${path}`, {
       method: 'PUT', body,
       headers: { cookie: `__Host-pt_session=${token}`, 'content-type': 'image/jpeg', origin: BASE, 'x-requested-with': 'pretrip' },
     });
@@ -611,10 +629,60 @@ async function storePhotoTests(admin, staffToken, otherToken) {
 
   r = await staff('POST', `/api/store-photos/${id}/end`, {});
   check('the timer cannot stop before it starts', r.st === 400, r);
+
+  // วางกรวย + หนุนล้อ (migrations 0038–0039): 1–10 photos, the timer does not wait for them
+  const addSafe = async (token, sid = id) => {
+    const x = await fetch(`${BASE}/api/store-photos/${sid}/safety`, {
+      method: 'POST', body: jpg,
+      headers: { cookie: `__Host-pt_session=${token}`, 'content-type': 'image/jpeg', origin: BASE, 'x-requested-with': 'pretrip' },
+    });
+    return { st: x.status, j: await x.json().catch(() => null) };
+  };
+  if (SAFETY_ON) {
+    r = await staff('POST', `/api/store-photos/${id}/start`, {});
+    check('safety: the timer starts without a cone / wheel-chock photo', r.st === 200 && !!r.j?.started_at, r);
+    sql(`UPDATE store_photos SET started_at = NULL WHERE id = ${q(id ?? '')}`);
+    r = await addSafe(otherToken);
+    check("safety: another team cannot add a photo (403)", r.st === 403, r);
+    r = await addSafe(staffToken);
+    check('safety: first photo saved, listed with the store', r.st === 200 && r.j?.safety?.length === 1 && /^[0-9a-f]{32}$/.test(r.j.safety[0].id), r);
+    const sKey = sql(`SELECT r2_key FROM store_safety_photos WHERE store_photo_id = ${q(id ?? '')}`)[0]?.r2_key ?? '';
+    check('safety: kept in store_safety_photos, file name stores/…_safety_…', /^stores\/.+_safety_[0-9a-f]{6}\.jpg$/.test(sKey), sKey);
+    r = await addSafe(staffToken);
+    check('safety: more photos can be added', r.st === 200 && r.j?.safety?.length === 2, r);
+    g = await fetch(`${BASE}/api/store-photos/${id}/safety/${r.j?.safety?.[0]?.id}`, { headers: { cookie: `__Host-pt_session=${staffToken}` } });
+    check('safety: the team can open a photo', g.status === 200, g.status);
+    g = await fetch(`${BASE}/api/store-photos/${id}/safety/${r.j?.safety?.[0]?.id}`, { headers: { cookie: `__Host-pt_session=${otherToken}` } });
+    check("safety: another team cannot open it (403)", g.status === 403, g.status);
+    // at most 10 per store (Worker + database)
+    const fill = [];
+    for (let k = 0; k < 8; k++) fill.push(`(${q(id ?? '')}, 'stores/zt-safe-${k}.jpg', 'image/jpeg', 10, '2026-01-01T00:00:00Z')`);
+    sql(`INSERT INTO store_safety_photos (store_photo_id, r2_key, content_type, size_bytes, taken_at) VALUES ${fill.join(', ')}`);
+    r = await addSafe(staffToken);
+    check('safety: an 11th photo is refused (409)', r.st === 409, r);
+    const over = (() => { try { sql(`INSERT INTO store_safety_photos (store_photo_id, r2_key, content_type, size_bytes, taken_at) VALUES (${q(id ?? '')}, 'stores/zt-safe-x.jpg', 'image/jpeg', 10, '2026-01-01T00:00:00Z')`); return 'inserted'; }
+      catch (e) { return `${e.message} ${e.stdout ?? ''} ${e.stderr ?? ''}`; } })();
+    check('safety: database refuses an 11th photo', /STORE_SAFETY_MAX/.test(over), over);
+    sql(`DELETE FROM store_safety_photos WHERE r2_key LIKE 'stores/zt-safe-%'`);
+  } else {
+    r = await addSafe(staffToken);
+    check('switch off: no safety photo API (404)', r.st === 404, r);
+    r = await staff('GET', '/api/store-photos');
+    check('switch off: the store list carries no safety photos', (r.j?.rows ?? []).every((x) => x.safety === null), r.j?.rows?.map((x) => x.safety));
+  }
   r = await staff('POST', `/api/store-photos/${id}/start`, {});
   check('timer inside the store starts (server time)', r.st === 200 && Math.abs(Date.parse(r.j?.started_at) - Date.now()) < 60_000 && !r.j?.ended_at, r);
   r = await staff('POST', `/api/store-photos/${id}/start`, {});
   check('the timer cannot start twice', r.st === 409, r);
+  if (SAFETY_ON) {
+    const ids = sql(`SELECT id FROM store_safety_photos WHERE store_photo_id = ${q(id ?? '')} ORDER BY taken_at`).map((x) => x.id);
+    r = await staff('DELETE', `/api/store-photos/${id}/safety/${ids[0]}`);
+    check('safety: while timing, one of two photos can be deleted', r.st === 200 && r.j?.safety?.length === 1, r);
+    r = await staff('DELETE', `/api/store-photos/${id}/safety/${ids[1]}`);
+    check('safety: the last one can be deleted too', r.st === 200 && r.j?.safety?.length === 0, r);
+    r = await staff('DELETE', `/api/store-photos/${id}/safety/${ids[0]}`);
+    check('safety: deleting it again says it is gone (404)', r.st === 404, r);
+  }
   r = await post(staffToken, jpg);
   if (r.j?.id) created.storePhotos.push(r.j.id);
   check('the next store cannot be added while this store is being timed', r.st === 409 && /ร้านที่ \d+/.test(r.j?.error ?? ''), r);
@@ -702,6 +770,7 @@ async function storePhotoTests(admin, staffToken, otherToken) {
   if (r.j?.id) created.storePhotos.push(r.j.id);
   const cx = r.j?.id;
   check('another store can be added', r.st === 201 && !!cx, r);
+  if (SAFETY_ON) await addSafe(staffToken, cx);
   await staff('POST', `/api/store-photos/${cx}/start`, {});
   r = await staff('POST', `/api/store-photos/${cx}/cancel`, {});
   check('cancel needs a reason (400)', r.st === 400, r);
@@ -733,6 +802,7 @@ async function storePhotoTests(admin, staffToken, otherToken) {
 
   // after "จบงาน" nothing changes any more
   if (!hadTrip) {
+    giveMileage(tripId);
     r = await staff('POST', `/api/trip-activities/${tripId}/end`, {});
     check('work ends once no store is being timed', r.st === 200, r);
     r = await put(staffToken, '/equipment/rack_before');
@@ -869,6 +939,161 @@ async function arriveTests(admin, staffToken, otherToken) {
   // kept for the store log test; removed there when the tests did not create this work day
 }
 
+/** เลขไมล์กลับถึงสาขา (trip_return_mileages, migration 0037) + admin "จบงานแทน" */
+async function mileageTests(admin, staffToken, otherToken) {
+  section('return mileage (เลขไมล์กลับถึงสาขา) + admin end');
+  const staff = api(staffToken), other = api(otherToken);
+  // own vehicles: ZT-M1 (morning mileage 1000) and ZT-M2, both started by staff1 today
+  const emp = sql(`SELECT id FROM employees WHERE active = 1 AND id NOT IN (SELECT dman_id FROM vehicle_inspections WHERE inspect_date = ${q(TODAY)})
+      AND id NOT IN (SELECT employee_id FROM users WHERE id IN ('staff1', 'staff2') AND employee_id IS NOT NULL) ORDER BY id LIMIT 1`)[0]?.id;
+  const startIso = new Date(Date.parse(`${TODAY}T00:00:30+07:00`)).toISOString();
+  sql(`INSERT INTO vehicles (id, plate, type, active) VALUES ('zt-veh-m1', 'ZT-M1', 'ทดสอบ', 1), ('zt-veh-m2', 'ZT-M2', 'ทดสอบ', 1);
+       INSERT INTO vehicle_inspections (id, inspect_date, inspect_time, vehicle_id, mileage, dman_id) VALUES
+         ('zt-m1-check', ${q(TODAY)}, '08:00', 'zt-veh-m1', 1000, ${q(emp)}), ('zt-m2-check', ${q(TODAY)}, '08:00', 'zt-veh-m2', 2000, ${q(emp)});
+       INSERT INTO trip_activities (id, activity_date, vehicle_id, dman_id, vehicle_inspection_id, created_by, updated_by, work_started_at, work_started_by) VALUES
+         ('zt-m1-trip', ${q(TODAY)}, 'zt-veh-m1', ${q(emp)}, 'zt-m1-check', 'staff1', 'staff1', ${q(startIso)}, 'staff1'),
+         ('zt-m2-trip', ${q(TODAY)}, 'zt-veh-m2', ${q(emp)}, 'zt-m2-check', 'staff1', 'staff1', ${q(startIso)}, 'staff1');`);
+  const path = '/api/trip-activities/zt-m1-trip/return-mileage';
+  if (SWITCHES_OFF) {
+    let r = await staff('GET', path);
+    check('switch off: the return-mileage API answers 404', r.st === 404, r);
+    r = await admin('GET', `/api/vehicle-inspections?date=${TODAY}`);
+    check('switch off: the vehicle list carries no return mileage', Array.isArray(r.j) && r.j.every((x) => !('ret' in x) && !('trip' in x)), r.st);
+    r = await admin('POST', '/api/admin/trip-activities/zt-m2-trip/end', {});
+    check('switch off: admin "จบงานแทน" answers 404', r.st === 404, r);
+    r = await staff('POST', '/api/trip-activities/zt-m1-trip/end', {});
+    check('switch off: "จบงาน" needs no return mileage', r.st === 200, r);
+    return;
+  }
+  const jpg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 16, 74, 70, 73, 70, 0, 1, 0xff, 0xd9]);
+  const up = async (slot) => {
+    const res = await fetch(`${BASE}/api/photos?date=${TODAY}&plate=ZT-M1&slot=${slot}`, {
+      method: 'POST', body: jpg, headers: { cookie: `__Host-pt_session=${staffToken}`, 'content-type': 'image/jpeg', origin: BASE, 'x-requested-with': 'pretrip' },
+    });
+    const k = (await res.json().catch(() => null))?.key;
+    if (k) created.odo = [...(created.odo ?? []), k];
+    return k;
+  };
+  let r = await staff('GET', path);
+  check('no return mileage yet; the morning mileage comes with it', r.st === 200 && r.j?.ret === null && r.j?.start_mileage === 1000, r);
+  r = await staff('POST', '/api/trip-activities/zt-m1-trip/end', {});
+  check('"จบงาน" refused without the return mileage (409)', r.st === 409 && /เลขไมล์กลับ/.test(r.j?.error ?? ''), r);
+  r = await staff('PUT', path, { mileage: 1085 });
+  check('the first save needs the dashboard photo (400)', r.st === 400 && /รูปหน้าปัด/.test(r.j?.error ?? ''), r);
+  const k1 = await up('odometer');
+  check('dashboard photo uploaded (slot odometer)', !!k1 && k1.includes('_odometer_'), k1);
+  r = await staff('PUT', path, { mileage: 999, photo: k1 });
+  check('mileage below the morning check is refused (400)', r.st === 400 && /น้อยกว่า/.test(r.j?.error ?? ''), r);
+  r = await staff('PUT', path, { mileage: '12a', photo: k1 });
+  check('mileage must be a whole number (400)', r.st === 400, r);
+  const wrong = await up('ppe');
+  r = await staff('PUT', path, { mileage: 1085, photo: wrong });
+  check('a photo that is not a dashboard photo is refused (400)', r.st === 400, r);
+  r = await staff('PUT', path, { mileage: 1085, photo: k1 });
+  check('saved: distance = return − morning', r.st === 200 && r.j?.ret?.mileage === 1085 && r.j?.ret?.distance === 85 && r.j?.ret?.photo === k1 && !!r.j?.ret?.by, r);
+  r = await other('PUT', path, { mileage: 1090, photo: k1 });
+  check('another team cannot save it (403)', r.st === 403, r);
+  r = await admin('GET', path);
+  check('admin can read it', r.st === 200 && r.j?.ret?.mileage === 1085, r);
+  r = await staff('PUT', path, { mileage: 1090 });
+  check('a correction keeps the saved photo', r.st === 200 && r.j?.ret?.distance === 90 && r.j?.ret?.photo === k1, r);
+  const k2 = await up('odometer');
+  r = await staff('PUT', path, { mileage: 1090, photo: k2 });
+  check('a new photo replaces the old one', r.st === 200 && r.j?.ret?.photo === k2, r);
+  check('one row per work day, audit kept', sql(`SELECT (SELECT count(*) FROM trip_return_mileages WHERE trip_activity_id = 'zt-m1-trip') AS n,
+      (SELECT count(*) FROM audit_log WHERE entity = 'trip_return_mileages' AND entity_id = 'zt-m1-trip') AS a`)[0]?.n === 1);
+  r = await staff('POST', '/api/trip-activities/zt-m1-trip/end', {});
+  check('"จบงาน" works once the return mileage is saved', r.st === 200, r);
+  r = await admin('GET', `/api/vehicle-inspections?date=${TODAY}`);
+  const row = r.j?.find?.((x) => x.plate === 'ZT-M1');
+  check('vehicle status list: morning / return mileage, distance and the work day', row?.mileage === 1000 && row?.ret?.mileage === 1090
+    && row?.ret?.distance === 90 && row?.ret?.photo === k2 && row?.trip?.id === 'zt-m1-trip' && !!row?.trip?.work_ended_at, row && { ret: row.ret, trip: row.trip });
+  const m2 = r.j?.find?.((x) => x.plate === 'ZT-M2');
+  check('… a vehicle not back yet: no return mileage, work not ended', m2?.ret === null && m2?.trip?.work_ended_at === null, m2 && { ret: m2.ret, trip: m2.trip });
+
+  // admin "จบงานแทน" (ZT-M2: started, never ended, no return mileage)
+  const endPath = '/api/admin/trip-activities/zt-m2-trip/end';
+  r = await staff('POST', endPath, {});
+  check('staff cannot use admin "จบงานแทน" (403)', r.st === 403, r);
+  // the only rule: a store whose timer still runs
+  sql(`INSERT INTO store_photos (id, photo_date, vehicle_id, vehicle_inspection_id, taken_at, started_at)
+       VALUES ('zt-m2-store', ${q(TODAY)}, 'zt-veh-m2', 'zt-m2-check', ${q(new Date().toISOString())}, ${q(new Date().toISOString())})`);
+  r = await admin('POST', endPath, {});
+  check('a store still being timed keeps it refused (409)', r.st === 409 && /จับเวลาค้าง/.test(r.j?.error ?? ''), r);
+  // end time = the team's last saved time that day (here the store's timer stop), not the moment the admin presses
+  const ago = (h) => new Date(Date.now() - h * 3_600_000).toISOString();
+  const lastStop = ago(1);
+  sql(`UPDATE trip_activities SET work_started_at = ${q(ago(3))} WHERE id = 'zt-m2-trip'`);
+  sql(`UPDATE store_photos SET taken_at = ${q(ago(2))}, started_at = ${q(ago(1.5))}, ended_at = ${q(lastStop)} WHERE id = 'zt-m2-store'`);
+  r = await admin('POST', endPath, {});
+  check('admin ends the work day at the last saved time (timer stop), without a return mileage',
+    r.st === 200 && r.j?.work_ended_at === lastStop, { r, lastStop });
+  check('… stamped with the admin', sql(`SELECT work_ended_by AS b FROM trip_activities WHERE id = 'zt-m2-trip'`)[0]?.b === 'super1');
+  // nothing saved after the start (today): now
+  sql(`DELETE FROM store_photos WHERE id = 'zt-m2-store'`);
+  sql(`UPDATE trip_activities SET work_ended_at = NULL, work_ended_by = NULL WHERE id = 'zt-m2-trip'`);
+  const t0 = Date.now();
+  r = await admin('POST', endPath, {});
+  check('nothing saved after the start today: ends now', r.st === 200 && Math.abs(Date.parse(r.j?.work_ended_at) - t0) < 60_000, r);
+  r = await admin('POST', endPath, {});
+  check('ending again → 409', r.st === 409, r);
+}
+
+/** switch FEATURE_PPE_FIRST: a vehicle check is approved only once the whole crew's PPE is saved that day */
+async function ppeFirstTests(admin) {
+  section('PPE before approval (FEATURE_PPE_FIRST)');
+  const free = sql(`SELECT id FROM employees WHERE active = 1
+      AND id NOT IN (SELECT dman_id FROM vehicle_inspections WHERE inspect_date = ${q(TODAY)})
+      AND id NOT IN (SELECT helper1_id FROM vehicle_inspections WHERE inspect_date = ${q(TODAY)} AND helper1_id IS NOT NULL)
+      AND id NOT IN (SELECT employee_id FROM ppe_inspections WHERE inspect_date = ${q(TODAY)})
+      AND id NOT IN (SELECT employee_id FROM users WHERE id IN ('staff1', 'staff2') AND employee_id IS NOT NULL)
+    ORDER BY id LIMIT 2`).map((x) => x.id);
+  if (free.length < 2) { check('two free employees for the PPE-first tests', false, free); return; }
+  const [d, h] = free;
+  sql(`INSERT INTO vehicles (id, plate, type, active) VALUES ('zt-veh-p1', 'ZT-P1', 'ทดสอบ', 1);
+       INSERT INTO vehicle_inspections (id, inspect_date, inspect_time, vehicle_id, mileage, dman_id, helper1_id)
+         VALUES ('zt-p1-check', ${q(TODAY)}, '08:00', 'zt-veh-p1', 100, ${q(d)}, ${q(h)});`);
+  const row = async () => (await admin('GET', `/api/vehicle-inspections?date=${TODAY}`)).j?.find?.((x) => x.id === 'zt-p1-check');
+  const ppe = (emp) => sql(`INSERT INTO ppe_inspections (inspect_date, employee_id, inspector_id, vehicle_id, vehicle_inspection_id)
+      VALUES (${q(TODAY)}, ${q(emp)}, ${q(d)}, 'zt-veh-p1', 'zt-p1-check')`);
+  const cleanupP1 = () => {
+    const lock = sql(`SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = 'trg_vi_lock_delete'`)[0]?.sql;
+    sql(`DELETE FROM ppe_inspections WHERE vehicle_id = 'zt-veh-p1';
+         DROP TRIGGER IF EXISTS trg_vi_lock_delete;
+         DELETE FROM vehicle_inspections WHERE id = 'zt-p1-check';
+         ${lock ? lock + ';' : ''}`);
+  };
+  try {
+    if (SWITCHES_OFF) {
+      const r0 = await row();
+      check('switch off: the list has no ppe_done', !!r0 && !('ppe_done' in r0), r0);
+      const r = await admin('POST', '/api/vehicle-inspections/zt-p1-check/approval', {});
+      check('switch off: approval works without PPE', r.st === 200, r);
+      return;
+    }
+    let r0 = await row();
+    check('no PPE yet → ppe_done false', r0?.ppe_done === false, r0?.ppe_done);
+    let r = await admin('POST', '/api/vehicle-inspections/zt-p1-check/approval', {});
+    check('approval refused while the crew has no PPE (409)', r.st === 409 && /PPE/.test(r.j?.error ?? ''), r);
+    ppe(d);
+    r0 = await row();
+    check('only the D-Man checked → still not done', r0?.ppe_done === false, r0?.ppe_done);
+    r = await admin('POST', '/api/vehicle-inspections/zt-p1-check/approval', {});
+    check('approval refused while a helper has no PPE (409)', r.st === 409, r);
+    ppe(h);
+    r0 = await row();
+    check('the whole crew checked → ppe_done true', r0?.ppe_done === true, r0?.ppe_done);
+    sql(`UPDATE vehicle_inspections SET created_by = 'staff1', updated_by = 'staff1' WHERE id = 'zt-p1-check'`);
+    r = await admin('POST', '/api/vehicle-inspections/zt-p1-check/approval', {});
+    check('approval works once the crew PPE is saved', r.st === 200 && r.j?.approved === true, r);
+    const after = sql(`SELECT updated_by, approved_by FROM vehicle_inspections WHERE id = 'zt-p1-check'`)[0];
+    check('approval keeps "บันทึกโดย" (updated_by stays the staff member, the admin is in approved_by)',
+      after?.updated_by === 'staff1' && after?.approved_by === 'super1', after);
+  } finally {
+    cleanupP1();
+  }
+}
+
 /** admin home → ข้อมูลเวลาร้านค้า: GET /api/admin/store-log (runs after the store and money tests) */
 async function storeLogTests(admin, staff) {
   section('admin store log (ข้อมูลเวลาร้านค้า)');
@@ -899,6 +1124,49 @@ async function storeLogTests(admin, staff) {
 }
 
 /** ซ่อนพนักงาน (migration 0033): hidden stays in the master data (flag only), sign-in / work keep going */
+/** โหมดพนักงาน: an admin account linked to an employee, on the staff page (header x-pretrip-mode: staff) = staff rules only */
+async function staffModeTests() {
+  section('staff mode (admin → หน้าพนักงาน)');
+  sql(`INSERT INTO employees (id, name) VALUES ('ZT-SM1', 'ทดสอบ หัวหน้างาน');
+       INSERT INTO users (id, display_name, employee_id, role, password_hash) VALUES ('zt-admin1', 'ทดสอบ หัวหน้างาน', 'ZT-SM1', 'admin', 'pbkdf2-sha256$1$zt$zt');`);
+  const token = newSession('zt-admin1');
+  const call = async (method, path, staffMode, cookieExtra = '') => {
+    const r = await fetch(BASE + path, {
+      method, redirect: 'manual',
+      headers: { cookie: `__Host-pt_session=${token}${cookieExtra}`, origin: BASE, 'x-requested-with': 'pretrip', ...(staffMode ? { 'x-pretrip-mode': 'staff' } : {}) },
+    });
+    return { st: r.status, loc: r.headers.get('location'), j: (r.headers.get('content-type') ?? '').includes('json') ? await r.json().catch(() => null) : null };
+  };
+  let r = await call('GET', '/api/store-photos', false);
+  check('an admin on the admin page cannot use staff routes (403)', r.st === 403, r);
+  if (!STAFF_MODE_ON) {
+    r = await call('GET', '/api/store-photos', true);
+    check('switch off: the staff-mode header changes nothing (403)', r.st === 403, r);
+    r = await call('GET', '/', false, '; pt_mode=staff');
+    check('switch off: / still sends the admin to /admin/', r.st >= 300 && r.st < 400 && /\/admin\//.test(r.loc ?? ''), r);
+    return;
+  }
+  r = await call('GET', '/api/store-photos', true);
+  check('staff mode: staff rules include the personal-data consent (403)', r.st === 403 && /ยินยอม/.test(r.j?.error ?? ''), r);
+  sql(`INSERT INTO user_consents (user_id, version) VALUES ('zt-admin1', '2026-11-17')`);
+  r = await call('GET', '/api/store-photos', true);
+  check('staff mode: staff routes work, as a staff account', r.st === 200 && 'rows' in (r.j ?? {}), r);
+  r = await call('GET', `/api/admin/store-log?from=${TODAY}&to=${TODAY}`, true);
+  check('staff mode: admin routes refuse from the staff page (403)', r.st === 403, r);
+  r = await call('GET', `/api/admin/store-log?from=${TODAY}&to=${TODAY}`, false);
+  check('the same account on the admin page is still admin', r.st === 200, r);
+  r = await call('GET', '/', false);
+  check('page: without "หน้าพนักงาน" / sends the admin to /admin/', r.st >= 300 && r.st < 400 && /\/admin\//.test(r.loc ?? ''), r);
+  r = await call('GET', '/', false, '; pt_mode=staff');
+  check('page: after "หน้าพนักงาน" the admin gets the staff page', r.st === 200, r);
+  r = await call('GET', '/admin/', false, '; pt_mode=staff');
+  check('page: /admin/ still opens for that admin', r.st === 200, r);
+  sql(`UPDATE users SET employee_id = NULL WHERE id = 'zt-admin1'`);
+  r = await call('GET', '/api/store-photos', true);
+  check('an admin with no employee gets no staff mode (403)', r.st === 403, r);
+  sql(`UPDATE users SET employee_id = 'ZT-SM1' WHERE id = 'zt-admin1'`);
+}
+
 async function hiddenEmployeeTests(staff) {
   section('hidden employee (employees.hidden)');
   sql(`UPDATE employees SET hidden = 1 WHERE id = 'EMP01'`);
@@ -1014,8 +1282,11 @@ async function main() {
   await storePhotoTests(admin, staffToken, newSession('staff2'));
   await moneyTests(admin, staffToken, newSession('staff2'));
   await arriveTests(admin, staffToken, newSession('staff2'));
+  await mileageTests(admin, staffToken, newSession('staff2'));
+  await ppeFirstTests(admin);
   await storeLogTests(admin, staff);
   await hiddenEmployeeTests(staff);
+  await staffModeTests();
   await firstPasswordTests(admin);
   await vehicleTests(admin);
 }

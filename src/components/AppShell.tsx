@@ -9,7 +9,8 @@ import { isTestMode, loadMaster, type Me } from '../lib/api';
 import type { Master } from '../lib/types';
 import { errMsg, today } from '../lib/utils';
 import { ChangePasswordForm, MeContext, ROLE_LABEL } from './Auth';
-import { KeyIcon, LogoutIcon, PersonAvatar } from './Icons';
+import { KeyIcon, LogoutIcon, PersonAvatar, RepeatIcon } from './Icons';
+import { canSwitchToStaff, goAdminPage, goStaffPage, onStaffPage } from '../lib/staffMode';
 import { APP_VERSION } from '../lib/features';
 import { MasterContext, buildMasterCtx } from './MasterContext';
 
@@ -113,6 +114,16 @@ export function AppShell({ me, onLogout, tabs, brandSub, banner }: ShellProps) {
   const meEmp = me ? master?.employees.find((e) => e.id === me.employee_id) : undefined;
   const who = (me && (meEmp?.name || me.display_name)) || 'ผู้ใช้';
   const whoCode = meEmp?.code ?? '';
+  // โหมดพนักงาน: admin ⇄ staff page (an admin linked to an employee)
+  const switchBtn = me?.staffMode && onStaffPage() ? (
+    <button className="icon-btn" onClick={goAdminPage} aria-label="กลับหน้าแอดมิน" title="กลับหน้าแอดมิน">
+      <RepeatIcon /><span className="lbl">กลับหน้าแอดมิน</span>
+    </button>
+  ) : canSwitchToStaff(me) && !onStaffPage() ? (
+    <button className="icon-btn" onClick={goStaffPage} aria-label="สลับไปหน้าพนักงาน" title="สลับไปหน้าพนักงาน">
+      <RepeatIcon /><span className="lbl">สลับไปหน้าพนักงาน</span>
+    </button>
+  ) : null;
   const userBox = isTestMode ? (
     <>
       <span className="test-badge" title="ข้อมูลเก็บในเบราว์เซอร์นี้เท่านั้น ยังไม่ได้เชื่อม Cloudflare">โหมดทดสอบ</span>
@@ -130,6 +141,7 @@ export function AppShell({ me, onLogout, tabs, brandSub, banner }: ShellProps) {
         <button className="icon-btn" onClick={togglePw} aria-label="เปลี่ยนรหัสผ่าน" title="เปลี่ยนรหัสผ่าน">
           <KeyIcon /><span className="lbl">เปลี่ยนรหัสผ่าน</span>
         </button>
+        {switchBtn}
         <button className="icon-btn" onClick={onLogout} aria-label="ออกจากระบบ" title="ออกจากระบบ">
           <LogoutIcon /><span className="lbl">ออกจากระบบ</span>
         </button>

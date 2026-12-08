@@ -63,7 +63,7 @@ export function DeliveryList({ goVehicle, goWork }: { goVehicle?: () => void; go
       <CheckPicker checks={checks} selId={selId} onPick={setSelId} />
       {error && <div className="form-error" role="alert">{error}</div>}
       {stops !== null && !error && !list.length && (
-        <div className="empty">ยังไม่มีรายการร้านของรถ {plate} วันนี้ — หัวหน้ายังไม่ได้นำเข้าแผนส่ง</div>
+        <div className="empty">ยังไม่มีรายการร้านของรถ {plate} วันนี้ หัวหน้ายังไม่ได้นำเข้าแผนส่ง</div>
       )}
       {/* the store list with the delivery timer (feature switch storeTimer; off on the live site until it is released) */}
       {FEATURES.storeTimer && plate && stops !== null && !error && list.length > 0 && (

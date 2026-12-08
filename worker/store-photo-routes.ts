@@ -12,6 +12,7 @@
  *   PUT  /api/store-photos/:id/equipment/:slot      body = image: before / after photo (fridge_before … rack_after)
  *   GET  /api/store-photos/:id/equipment/:slot      that photo
  *   DELETE /api/store-photos/:id/equipment/:slot    "ลบ" that photo
+ *   POST /api/store-photos/:id/safety · GET / DELETE …/safety/:photo   วางกรวย + หนุนล้อ photos (1–10, see below)
  *   DELETE /api/store-photos/:id/image              "ลบ" the store-front photo only — the store stays (arrival time, timer,
  *                                                   equipment photos); a new front photo can be taken (PUT …/image)
  *
@@ -23,6 +24,8 @@
  *     one store at a time — the next store cannot be added (or timed) while a store's timer is still running,
  *     and "จบงาน" waits for that timer to stop (trip-routes.ts)
  *   - every time is the server's, never the phone's
+ *   - FEATURE_STORE_SAFETY = "1": "เริ่มจับเวลาในร้าน" needs at least 1 วางกรวย + หนุนล้อ photo; once the timer started
+ *     the last one cannot be deleted
  * Hidden unless the Worker var FEATURE_STORE_LOG is "1" (every route answers 404 otherwise).
  */
 import { requireRole, requireStaff, type Actor } from './auth';
@@ -38,6 +41,9 @@ const MAX_BYTES = 5 * 1024 * 1024;
 const TYPES: Record<string, string> = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
 const SLOTS = ['fridge_before', 'fridge_after', 'rack_before', 'rack_after'] as const;
 type Slot = (typeof SLOTS)[number];
+/** วางกรวย + หนุนล้อ photos (store_safety_photos, migrations 0038–0039): switch FEATURE_STORE_SAFETY, 1–10 per store */
+const safetyOn = (env: Env) => env.FEATURE_STORE_SAFETY === '1';
+const SAFETY_MAX = 10;
 
 function sniff(b: Uint8Array): string | null {
   if (b.length > 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'image/jpeg';
@@ -154,7 +160,7 @@ async function storeCtx(env: Env, actor: Actor, id: string, change: boolean, all
 
 type Row = {
   id: string; taken_at: string; photo_replaced_at: string | null; started_at: string | null; ended_at: string | null;
-  created_by: string | null; by_name: string | null; equipment: string | null; has_photo: number;
+  created_by: string | null; by_name: string | null; equipment: string | null; safety: string | null; has_photo: number;
   store_type: string | null; cases: number | null;
   cancelled_at: string | null; cancel_reason: string | null; cancel_note: string | null; cancelled_by_name: string | null;
 };
@@ -165,8 +171,17 @@ function out(r: Row) {
     has_photo: !!r.has_photo, store_type: r.store_type, cases: r.cases, photo_replaced_at: r.photo_replaced_at, started_at: r.started_at, ended_at: r.ended_at,
     cancel: r.cancelled_at ? { at: r.cancelled_at, time: thaiTime(r.cancelled_at), reason: r.cancel_reason ?? 'other', note: r.cancel_note ?? '', by: r.cancelled_by_name ?? '' } : null,
     equipment: Object.fromEntries(eq.map((e) => [e.slot, { taken_at: e.taken_at, time: thaiTime(e.taken_at), by: e.by ?? '' }])),
+    // วางกรวย + หนุนล้อ: oldest first (null = switch off)
+    safety: r.safety === null ? null : (JSON.parse(r.safety) as { id: string; taken_at: string; by: string | null }[])
+      .sort((a, b) => a.taken_at.localeCompare(b.taken_at)).map((x) => ({ id: x.id, taken_at: x.taken_at, time: thaiTime(x.taken_at), by: x.by ?? '' })),
   };
 }
+/** the store rows, with the safety photos only where that switch (and table) is on */
+const rowSql = (env: Env) => ROW_SQL.replace('NULL AS safety', safetyOn(env) ? SAFETY_COL : 'NULL AS safety');
+const SAFETY_COL = `(SELECT json_group_array(json_object('id', w.id, 'taken_at', w.taken_at,
+                   'by', (SELECT coalesce(nullif(u4.display_name, ''), e4.name, w.created_by)
+                            FROM users u4 LEFT JOIN employees e4 ON e4.id = u4.employee_id WHERE u4.id = w.created_by)))
+            FROM store_safety_photos w WHERE w.store_photo_id = p.id) AS safety`;
 const ROW_SQL = `
   SELECT p.id, p.taken_at, p.photo_replaced_at, p.started_at, p.ended_at, p.created_by, p.r2_key IS NOT NULL AS has_photo,
          p.store_type, p.cases, p.cancelled_at, p.cancel_reason, p.cancel_note,
@@ -176,18 +191,19 @@ const ROW_SQL = `
          (SELECT json_group_array(json_object('slot', q.slot, 'taken_at', q.taken_at,
                    'by', (SELECT coalesce(nullif(u2.display_name, ''), e2.name, q.created_by)
                             FROM users u2 LEFT JOIN employees e2 ON e2.id = u2.employee_id WHERE u2.id = q.created_by)))
-            FROM store_equipment_photos q WHERE q.store_photo_id = p.id) AS equipment
+            FROM store_equipment_photos q WHERE q.store_photo_id = p.id) AS equipment,
+         NULL AS safety
     FROM store_photos p
     LEFT JOIN users u ON u.id = p.created_by
     LEFT JOIN employees e ON e.id = u.employee_id`;
-const oneRow = async (env: Env, id: string) => out((await env.DB.prepare(`${ROW_SQL} WHERE p.id = ?1`).bind(id).first<Row>())!);
+const oneRow = async (env: Env, id: string) => out((await env.DB.prepare(`${rowSql(env)} WHERE p.id = ?1`).bind(id).first<Row>())!);
 
 export async function listStorePhotos({ env, actor }: Ctx) {
   requireFeature(env);
   requireStaff(actor);
   const c = await myCheckToday(env, actor);
   if (!c) return json({ date: todayTH(), check: null, work: null, rows: [] });
-  const { results } = await env.DB.prepare(`${ROW_SQL} WHERE p.photo_date = ?1 AND p.vehicle_id = ?2 ORDER BY p.taken_at`)
+  const { results } = await env.DB.prepare(`${rowSql(env)} WHERE p.photo_date = ?1 AND p.vehicle_id = ?2 ORDER BY p.taken_at`)
     .bind(todayTH(), c.vehicle_id).all<Row>();
   return json({
     date: todayTH(), check: { id: c.id, plate: c.plate },
@@ -377,6 +393,70 @@ export async function getEquipmentPhoto({ env, actor, params, req }: Ctx) {
 }
 
 /* ------------------------------------------------------------------------------------------------------------------
+ * วางกรวย + หนุนล้อ (store_safety_photos, migrations 0038–0039, switch FEATURE_STORE_SAFETY): 1–10 photos per store.
+ *   POST   /api/store-photos/:id/safety          body = image: add one
+ *   GET    /api/store-photos/:id/safety/:photo   that photo (team or admin)
+ *   DELETE /api/store-photos/:id/safety/:photo   "ลบ" (the timer does not wait for these photos)
+ * ---------------------------------------------------------------------------------------------------------------- */
+function requireSafety(env: Env) {
+  requireFeature(env);
+  if (!safetyOn(env)) throw notFound('ไม่พบ API นี้');
+}
+const safetyId = (v: string) => {
+  if (!/^[0-9a-f]{32}$/.test(v)) throw notFound('ไม่พบรูปนี้');
+  return v;
+};
+
+export async function addSafetyPhoto({ env, actor, params, req }: Ctx) {
+  requireSafety(env);
+  const s = await storeCtx(env, actor, params[0], true);
+  const n = await env.DB.prepare(`SELECT count(*) AS n FROM store_safety_photos WHERE store_photo_id = ?1`).bind(s.id).first<number>('n');
+  if ((n ?? 0) >= SAFETY_MAX) throw conflict(`ถ่ายรูปวางกรวยได้สูงสุด ${SAFETY_MAX} รูปต่อร้าน`);
+  const { bytes, type } = await readImage(req);
+  const at = new Date().toISOString();
+  const { key } = makeKey(s.plate, 'safety', type, at);
+  await env.PHOTOS.put(key, bytes, { httpMetadata: { contentType: type }, customMetadata: { uploadedBy: actor.id } });
+  try {
+    await env.DB.batch([
+      env.DB.prepare(
+        `INSERT INTO store_safety_photos (store_photo_id, r2_key, content_type, size_bytes, taken_at, created_by) VALUES (?1, ?2, ?3, ?4, ?5, ?6)`,
+      ).bind(s.id, key, type, bytes.length, at, actor.id),
+      audit(env, actor, 'create', 'store_safety_photos', s.id, { r2_key: key }),
+    ]);
+  } catch (e) {
+    await env.PHOTOS.delete(key).catch(() => {});
+    if (/STORE_SAFETY_MAX/.test(String(e))) throw conflict(`ถ่ายรูปวางกรวยได้สูงสุด ${SAFETY_MAX} รูปต่อร้าน`);
+    throw e;
+  }
+  return json(await oneRow(env, s.id));
+}
+
+export async function deleteSafetyPhoto({ env, actor, params }: Ctx) {
+  requireSafety(env);
+  const s = await storeCtx(env, actor, params[0], true);
+  const pid = safetyId(params[1]);
+  const old = await env.DB.prepare(
+    `SELECT r2_key FROM store_safety_photos WHERE id = ?2 AND store_photo_id = ?1`,
+  ).bind(s.id, pid).first<{ r2_key: string }>();
+  if (!old) throw notFound('รูปนี้ถูกลบไปแล้ว');
+  await env.DB.batch([
+    env.DB.prepare(`DELETE FROM store_safety_photos WHERE id = ?1`).bind(pid),
+    audit(env, actor, 'delete', 'store_safety_photos', s.id, { r2_key: old.r2_key }),
+  ]);
+  await env.PHOTOS.delete(old.r2_key).catch(() => {});
+  return json(await oneRow(env, s.id));
+}
+
+export async function getSafetyPhoto({ env, actor, params, req }: Ctx) {
+  requireSafety(env);
+  const s = await storeCtx(env, actor, params[0], false);
+  const r = await env.DB.prepare(`SELECT r2_key FROM store_safety_photos WHERE id = ?1 AND store_photo_id = ?2`)
+    .bind(safetyId(params[1]), s.id).first<{ r2_key: string }>();
+  if (!r) throw notFound('ไม่พบรูปนี้');
+  return sendImage(env, r.r2_key, req);
+}
+
+/* ------------------------------------------------------------------------------------------------------------------
  * Admin home → "ข้อมูลเวลาร้านค้า": every vehicle's work day in a date range (at most 31 days)
  *   GET /api/admin/store-log?from=YYYY-MM-DD&to=YYYY-MM-DD
  *   → { from, to, money, days: [{ date, plate, trip_id, dman, work_started_at, work_ended_at, arrive, money, stores: [store rows] }] }
@@ -418,7 +498,7 @@ export async function adminStoreLog({ env, actor, url }: Ctx) {
         WHERE t.activity_date BETWEEN ?1 AND ?2`,
     ).bind(from, to),
     env.DB.prepare(
-      `${ROW_SQL.replace('SELECT p.id,', 'SELECT p.photo_date, p.vehicle_id, (SELECT plate FROM vehicles WHERE id = p.vehicle_id) AS plate, p.id,')}
+      `${rowSql(env).replace('SELECT p.id,', 'SELECT p.photo_date, p.vehicle_id, (SELECT plate FROM vehicles WHERE id = p.vehicle_id) AS plate, p.id,')}
         WHERE p.photo_date BETWEEN ?1 AND ?2 ORDER BY p.taken_at`,
     ).bind(from, to),
   ]);

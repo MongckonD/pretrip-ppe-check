@@ -15,7 +15,7 @@ const IDLE_MS = IDLE_MINUTES * 60_000;
 const PING_MS = 2 * 60_000;
 const ACTIVITY = ['pointerdown', 'keydown', 'touchstart', 'scroll', 'wheel'] as const;
 
-export const IDLE_NOTICE = `ไม่ได้ใช้งานเกิน ${IDLE_MINUTES} นาที ระบบออกจากระบบให้อัตโนมัติ กรุณาเข้าสู่ระบบใหม่`;
+export const IDLE_NOTICE = `ไม่ได้ใช้งานเกิน ${IDLE_MINUTES} นาที กรุณาเข้าสู่ระบบใหม่`;
 /** carries the notice to the login screen when the page changes (admin → /) */
 export const NOTICE_KEY = 'pt-logout-notice';
 

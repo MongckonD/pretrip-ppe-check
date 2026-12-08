@@ -102,7 +102,7 @@ export async function authenticate(req: Request, env: AuthEnv, exec?: ExecutionC
   const now = Date.now();
   // idle check on last_seen_at too, so sessions made under an older, longer rule also end on time
   if (!row || Date.parse(row.expires_at) <= now || now - Date.parse(row.last_seen_at) > IDLE_MINUTES * 60_000) {
-    throw new HttpError(401, 'ไม่ได้ใช้งานนานเกินไป ระบบออกจากระบบให้อัตโนมัติ กรุณาเข้าสู่ระบบใหม่');
+    throw new HttpError(401, 'ไม่ได้ใช้งานนานเกินไป กรุณาเข้าสู่ระบบใหม่');
   }
   if (row.active !== 1) throw new HttpError(401, 'บัญชีนี้ถูกปิดการใช้งาน');
 

@@ -49,20 +49,20 @@ async function planContext(env: Env, actor: Actor, planId: string): Promise<Plan
        LEFT JOIN vehicle_inspections vi ON vi.inspect_date = p.plan_date AND vi.vehicle_id = p.vehicle_id
       WHERE p.id = ?1`,
   ).bind(planId).first<PlanCtx>();
-  if (!c) throw notFound('ไม่พบร้านนี้ในแผนส่ง (อาจถูกลบไปแล้ว) — กดรีเฟรช');
+  if (!c) throw notFound('ไม่พบร้านนี้ในแผนส่ง (อาจถูกลบไปแล้ว) กดรีเฟรช');
   if (c.plan_date !== todayTH()) throw bad('จับเวลาได้เฉพาะร้านของวันนี้');
   // staff only (requireStaff): the vehicle's team, same rule as the vehicle check
   if (!c.has_check) throw bad(`ยังไม่ได้ตรวจรถทะเบียน ${c.plate} วันนี้`);
   assertMyCheck(actor, c, c.plate);
   if (!c.trip_id) throw bad(`กด "เริ่มการทำงาน" ของรถ ${c.plate} ก่อน จึงจะจับเวลาร้านค้าได้`);
-  if (c.work_ended_at) throw conflict(`รถ ${c.plate} จบงานแล้ว — จับเวลาร้านค้าหรือเปลี่ยนสถานะร้านไม่ได้`);
+  if (c.work_ended_at) throw conflict(`รถ ${c.plate} จบงานแล้ว จับเวลาร้านค้าหรือเปลี่ยนสถานะร้านไม่ได้`);
   return c;
 }
 
 type VisitRow = { id: string; plan_id: string; status: 'open' | 'done' | 'failed'; ended_at: string | null };
 async function visitContext(env: Env, actor: Actor, id: string) {
   const v = await env.DB.prepare(`SELECT id, plan_id, status, ended_at FROM store_visits WHERE id = ?1`).bind(id).first<VisitRow>();
-  if (!v) throw notFound('ไม่พบรายการนี้ (อาจถูกยกเลิกไปแล้ว) — กดรีเฟรช');
+  if (!v) throw notFound('ไม่พบรายการนี้ (อาจถูกยกเลิกไปแล้ว) กดรีเฟรช');
   return { v, c: await planContext(env, actor, v.plan_id) };
 }
 
@@ -93,11 +93,11 @@ export async function startStoreVisit({ env, actor, req }: Ctx) {
   const same = cur.results.find((x) => x.plan_id === c.plan_id);
   if (same) {
     throw conflict(same.status === 'done' ? `${c.store} ส่งไปแล้ววันนี้`
-      : same.status === 'failed' ? `${c.store} บันทึกว่าส่งไม่สำเร็จแล้ว — ยกเลิกสถานะนั้นก่อนถ้าจะส่งใหม่`
+      : same.status === 'failed' ? `${c.store} บันทึกว่าส่งไม่สำเร็จแล้ว ยกเลิกสถานะนั้นก่อนถ้าจะส่งใหม่`
         : `${c.store} กำลังจับเวลาอยู่แล้ว`);
   }
   const other = cur.results.find((x) => x.status === 'open');
-  if (other) throw conflict(`กำลังจับเวลา ${other.store} อยู่ — จบร้านนั้นก่อน`);
+  if (other) throw conflict(`กำลังจับเวลา ${other.store} อยู่ จบร้านนั้นก่อน`);
 
   const id = crypto.randomUUID();
   const now = new Date().toISOString();
@@ -115,7 +115,7 @@ export async function endStoreVisit({ env, actor, params }: Ctx) {
   requireFeature(env);
   requireStaff(actor);
   const { v } = await visitContext(env, actor, decodeURIComponent(params[0]));
-  if (v.status !== 'open') throw conflict('ร้านนี้ไม่ได้กำลังจับเวลาอยู่ — กดรีเฟรช');
+  if (v.status !== 'open') throw conflict('ร้านนี้ไม่ได้กำลังจับเวลาอยู่ กดรีเฟรช');
   if (v.ended_at) return json({ id: v.id, ended_at: v.ended_at }); // pressed twice: keep the first time
   const now = new Date().toISOString();
   await env.DB.prepare(
@@ -129,7 +129,7 @@ export async function resumeStoreVisit({ env, actor, params }: Ctx) {
   requireFeature(env);
   requireStaff(actor);
   const { v } = await visitContext(env, actor, decodeURIComponent(params[0]));
-  if (v.status !== 'open') throw conflict('บันทึกร้านนี้ไปแล้ว — แก้ไม่ได้');
+  if (v.status !== 'open') throw conflict('บันทึกร้านนี้ไปแล้ว แก้ไม่ได้');
   await env.DB.prepare(
     `UPDATE store_visits SET ended_at = NULL, ended_by = NULL, updated_at = ${NOW_SQL} WHERE id = ?1 AND status = 'open'`,
   ).bind(v.id).run();
@@ -143,7 +143,7 @@ export async function saveStoreVisit({ env, actor, params, req }: Ctx) {
   const b = await readJson(req);
   const { v, c } = await visitContext(env, actor, decodeURIComponent(params[0]));
   if (v.status === 'done') throw conflict('บันทึกร้านนี้ไปแล้ว');
-  if (v.status !== 'open') throw conflict('ร้านนี้ไม่ได้กำลังจับเวลาอยู่ — กดรีเฟรช');
+  if (v.status !== 'open') throw conflict('ร้านนี้ไม่ได้กำลังจับเวลาอยู่ กดรีเฟรช');
   if (!v.ended_at) throw bad('กด "รถออกจากร้าน" ก่อน แล้วค่อยบันทึก');
   const cases = intOrNull(b.cases, 'จำนวนลัง');
   if (cases === null) throw bad('กรอกจำนวนลังที่ส่ง');
@@ -156,7 +156,7 @@ export async function saveStoreVisit({ env, actor, params, req }: Ctx) {
       WHERE id = ?1 AND status = 'open' AND ended_at IS NOT NULL`,
   ).bind(v.id, cases, skus, dist, method).run();
   // changed meanwhile (cancelled / "กดจบผิด" on another phone): nothing was saved — say so instead of "saved"
-  if (!upd.meta.changes) throw conflict('ร้านนี้ถูกเปลี่ยนจากอีกเครื่อง — กดรีเฟรช แล้วลองใหม่');
+  if (!upd.meta.changes) throw conflict('ร้านนี้ถูกเปลี่ยนจากอีกเครื่อง กดรีเฟรช แล้วลองใหม่');
   await audit(env, actor, 'update', 'store_visits', v.id, { plate: c.plate, store: c.store, status: 'done', cases, skus, distance_m: dist, method }).run();
   return json({ ok: true });
 }
@@ -171,7 +171,7 @@ export async function failStoreVisit({ env, actor, req }: Ctx) {
   if (!note) throw bad('เขียนหมายเหตุก่อนว่าทำไมส่งไม่สำเร็จ');
   if (note.length > 300) throw bad('หมายเหตุยาวเกิน 300 ตัวอักษร');
   const cur = await env.DB.prepare(`SELECT status FROM store_visits WHERE plan_id = ?1`).bind(c.plan_id).first<{ status: string }>();
-  if (cur) throw conflict(cur.status === 'done' ? `${c.store} ส่งไปแล้ววันนี้` : cur.status === 'open' ? `${c.store} กำลังจับเวลาอยู่ — ยกเลิกร้านนั้นก่อน` : `${c.store} บันทึกว่าส่งไม่สำเร็จแล้ว`);
+  if (cur) throw conflict(cur.status === 'done' ? `${c.store} ส่งไปแล้ววันนี้` : cur.status === 'open' ? `${c.store} กำลังจับเวลาอยู่ ยกเลิกร้านนั้นก่อน` : `${c.store} บันทึกว่าส่งไม่สำเร็จแล้ว`);
   const id = crypto.randomUUID();
   await env.DB.batch([
     env.DB.prepare(
@@ -187,7 +187,7 @@ export async function deleteStoreVisit({ env, actor, params }: Ctx) {
   requireFeature(env);
   requireStaff(actor);
   const { v, c } = await visitContext(env, actor, decodeURIComponent(params[0]));
-  if (v.status === 'done') throw conflict('ส่งสำเร็จแล้ว — ยกเลิกไม่ได้');
+  if (v.status === 'done') throw conflict('ส่งสำเร็จแล้ว ยกเลิกไม่ได้');
   await env.DB.batch([
     env.DB.prepare(`DELETE FROM store_visits WHERE id = ?1 AND status <> 'done'`).bind(v.id),
     audit(env, actor, 'delete', 'store_visits', v.id, { plan_id: v.plan_id, plate: c.plate, store: c.store, status: v.status }),

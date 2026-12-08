@@ -48,10 +48,10 @@ export function PpeReportPage() {
   const [error, setError] = useState('');
   const [msg, setMsg] = useState('');
   const [page, setPage] = useState(0);
-  const [zoom, setZoom] = useState<{ url: string; caption: string } | null>(null);
+  const [zoom, setZoom] = useState<{ url: string; caption: string; title?: string } | null>(null);
   async function openPhoto(r: Row) {
     const u = await signedUrls([r.photo]);
-    if (u[r.photo]) setZoom({ url: u[r.photo], caption: `รูปทีม · ${r.plate} · ${mdy(r.date)}` });
+    if (u[r.photo]) setZoom({ url: u[r.photo], title: 'รูปทีมตอนตรวจ PPE', caption: `${r.plate} · ${mdy(r.date)}` });
   }
 
   const load = useCallback(async () => {

@@ -58,7 +58,15 @@ FEATURE_STORE_TIMER = "1"
 FEATURE_STORE_LOG = "1"
 # ส่งมอบเงินที่สาขา (trip_money_handovers, migration 0032): on since 2026-11-29
 FEATURE_MONEY_HANDOVER = "1"
-# PPE team photo (ppe_team_photos, migration 0035) and ถึงสาขา (trip_branch_arrivals, 0036): off on live since 2026-12-01
-FEATURE_PPE_PHOTO = "0"
-FEATURE_BRANCH_ARRIVAL = "0"
+# PPE team photo (ppe_team_photos, migration 0035) and ถึงสาขา (trip_branch_arrivals, 0036): on since version 1.1.0
+FEATURE_PPE_PHOTO = "1"
+FEATURE_BRANCH_ARRIVAL = "1"
+# เลขไมล์กลับถึงสาขา (trip_return_mileages, migration 0037): on since version 1.1.0
+FEATURE_RETURN_MILEAGE = "1"
+# vehicle check reaches the admin only after the crew PPE: on since version 1.1.0
+FEATURE_PPE_FIRST = "1"
+# วางกรวย + หนุนล้อ photos before the store timer (store_safety_photos, migration 0038): on since version 1.1.0
+FEATURE_STORE_SAFETY = "1"
+# โหมดพนักงาน: an admin linked to an employee may work on the staff page as staff: on since version 1.1.0
+FEATURE_STAFF_MODE = "1"
 

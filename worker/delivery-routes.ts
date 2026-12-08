@@ -144,8 +144,8 @@ const isIso = (d: string) => /^\d{4}-\d{2}-\d{2}$/.test(d) && new Date(`${d}T00:
 /** why a delivery date cannot be changed ('' = it can): past days are locked, at most MAX_DAYS_AHEAD ahead */
 function closedDate(date: string): string {
   const t = todayTH();
-  if (date < t) return `วันที่ ${date} ผ่านมาแล้ว — แผนส่งย้อนหลังแก้ไขไม่ได้`;
-  if (date > addDays(t, MAX_DAYS_AHEAD)) return `วันที่ ${date} ไกลเกิน ${MAX_DAYS_AHEAD} วันข้างหน้า — ตรวจวันที่ในไฟล์`;
+  if (date < t) return `วันที่ ${date} ผ่านมาแล้ว แผนส่งย้อนหลังแก้ไขไม่ได้`;
+  if (date > addDays(t, MAX_DAYS_AHEAD)) return `วันที่ ${date} ไกลเกิน ${MAX_DAYS_AHEAD} วันข้างหน้า ตรวจวันที่ในไฟล์`;
   return '';
 }
 function assertOpenDate(date: string) {
@@ -171,7 +171,7 @@ async function lockedStores(env: Env, by: { dates: string[] } | { planId: string
   return results.map((r) => `${r.store} (รถ ${r.plate} · ${STATUS_TEXT[r.status] ?? r.status})`);
 }
 const lockedText = (names: string[]) =>
-  `มีร้านที่บันทึกสถานะการส่งแล้ว ${names.length} ร้าน: ${names.slice(0, 5).join(', ')}${names.length > 5 ? ' …' : ''} — ร้านเหล่านี้เอาออกจากแผนไม่ได้`;
+  `มีร้านที่บันทึกสถานะการส่งแล้ว ${names.length} ร้าน: ${names.slice(0, 5).join(', ')}${names.length > 5 ? ' …' : ''} ร้านเหล่านี้เอาออกจากแผนไม่ได้`;
 
 interface InRow {
   line?: unknown; date?: unknown; plate?: unknown; code?: unknown; name?: unknown; type?: unknown; address?: unknown; cases?: unknown; bill?: unknown;
@@ -215,10 +215,10 @@ async function checkImport(env: Env, fallback: string, mode: 'replace' | 'append
     if (name.length > 200) return errors.push(`แถว ${line}: ชื่อร้านยาวเกิน 200 ตัวอักษร`);
     if (!p) return errors.push(`แถว ${line}: ${name} ไม่มีทะเบียนรถ`);
     const veh = vehOf.get(plateKey(p));
-    if (!veh) return errors.push(`แถว ${line}: ทะเบียน ${p} ไม่มีในระบบ — เพิ่มรถที่แท็บตั้งค่าก่อน`);
+    if (!veh) return errors.push(`แถว ${line}: ทะเบียน ${p} ไม่มีในระบบ เพิ่มรถที่แท็บตั้งค่าก่อน`);
     const bill_no = s(r.bill).slice(0, 40);
     const cases = casesOf(r.cases);
-    if (typeof cases === 'string') return errors.push(`แถว ${line}: ${name} — ${cases}`);
+    if (typeof cases === 'string') return errors.push(`แถว ${line}: ${name} ${cases}`);
     const key = k2(date, code);
 
     // a bill number belongs to one store on one day
@@ -226,20 +226,20 @@ async function checkImport(env: Env, fallback: string, mode: 'replace' | 'append
       const at = billAt.get(bill_no);
       if (at && at !== key) {
         const [d2, c2] = at.split('|');
-        return errors.push(`แถว ${line}: บิล ${bill_no} ซ้ำกับร้าน ${c2} วันที่ ${d2} ในไฟล์ — บิลหนึ่งใบส่งได้ครั้งเดียว`);
+        return errors.push(`แถว ${line}: บิล ${bill_no} ซ้ำกับร้าน ${c2} วันที่ ${d2} ในไฟล์ บิลหนึ่งใบส่งได้ครั้งเดียว`);
       }
     }
 
     const prev = stops.get(key);
     if (prev && prev.vehicle_id !== veh.id) {
-      return errors.push(`แถว ${line}: ${name} (${code}) วันที่ ${date} อยู่ทั้งรถ ${prev.plate} และรถ ${veh.plate} — ร้านเดียวกันส่งได้คันเดียว`);
+      return errors.push(`แถว ${line}: ${name} (${code}) วันที่ ${date} อยู่ทั้งรถ ${prev.plate} และรถ ${veh.plate} ร้านเดียวกันส่งได้คันเดียว`);
     }
     if (bill_no) billAt.set(bill_no, key);
     if (prev) {
       // same store, day and vehicle again (one row per bill in SAP): one stop, another bill
       prev.lines.push(line);
       if (!bill_no && cases === null) return; // nothing to add
-      if (bill_no && prev.bills.some((b) => b.bill_no === bill_no)) notes.push(`แถว ${line}: บิล ${bill_no} ซ้ำในไฟล์ — ใช้ครั้งเดียว`);
+      if (bill_no && prev.bills.some((b) => b.bill_no === bill_no)) notes.push(`แถว ${line}: บิล ${bill_no} ซ้ำในไฟล์ ใช้ครั้งเดียว`);
       else prev.bills.push({ bill_no, cases });
       return;
     }
@@ -264,7 +264,7 @@ async function checkImport(env: Env, fallback: string, mode: 'replace' | 'append
   // replace wipes those days: stores that already have a delivery status are locked
   if (mode === 'replace') {
     const locked = await lockedStores(env, { dates });
-    if (locked.length) errors.push(`แทนที่ไม่ได้: ${lockedText(locked)} — ใช้ "เพิ่ม" แทน`);
+    if (locked.length) errors.push(`แทนที่ไม่ได้: ${lockedText(locked)} ใช้ "เพิ่ม" แทน`);
   }
   const maxSort = new Map<string, number>();
   for (const c of cur) maxSort.set(c.plan_date, Math.max(maxSort.get(c.plan_date) ?? 0, c.sort_order));
@@ -274,7 +274,7 @@ async function checkImport(env: Env, fallback: string, mode: 'replace' | 'append
       const was = curOf.get(k2(st.date, st.code));
       if (!was) continue;
       if (plateKey(was.plate) !== plateKey(st.plate)) {
-        errors.push(`แถว ${st.lines[0]}: ${st.name} (${st.code}) วันที่ ${st.date} อยู่ในรถ ${was.plate} แล้ว — ร้านเดียวกันส่งได้คันเดียว`);
+        errors.push(`แถว ${st.lines[0]}: ${st.name} (${st.code}) วันที่ ${st.date} อยู่ในรถ ${was.plate} แล้ว ร้านเดียวกันส่งได้คันเดียว`);
       } else st.existing_id = was.id;
     }
   }
@@ -294,7 +294,7 @@ async function checkImport(env: Env, fallback: string, mode: 'replace' | 'append
       const st = stops.get(billAt.get(sb.bill_no) ?? '');
       if (!st) continue;
       if (st.existing_id === sb.plan_id) continue; // append onto the same stop: skipped below
-      errors.push(`แถว ${st.lines[0]}: บิล ${sb.bill_no} มีอยู่แล้ว (ร้าน ${sb.sap_code} วันที่ ${sb.plan_date}) — บิลหนึ่งใบส่งได้ครั้งเดียว`);
+      errors.push(`แถว ${st.lines[0]}: บิล ${sb.bill_no} มีอยู่แล้ว (ร้าน ${sb.sap_code} วันที่ ${sb.plan_date}) บิลหนึ่งใบส่งได้ครั้งเดียว`);
     }
     // append onto a stop already there: only bills it does not have yet are added (a bill without a number cannot be
     // told apart from the ones already there, so it is skipped rather than counting its cases twice)
@@ -305,14 +305,14 @@ async function checkImport(env: Env, fallback: string, mode: 'replace' | 'append
       const have = savedOn.get(st.existing_id) ?? new Set<string>();
       const before = st.bills.length;
       st.bills = st.bills.filter((b) => b.bill_no && !have.has(b.bill_no));
-      if (st.bills.length < before) notes.push(`${st.name} (${st.date}): อยู่ในรถ ${st.plate} แล้ว — ข้าม ${before - st.bills.length} บิลที่มีอยู่แล้ว / ไม่มีเลขบิล`);
+      if (st.bills.length < before) notes.push(`${st.name} (${st.date}): อยู่ในรถ ${st.plate} แล้ว ข้าม ${before - st.bills.length} บิลที่มีอยู่แล้ว / ไม่มีเลขบิล`);
     }
   } else {
     for (const st of list) {
       if (!st.existing_id) continue;
       const before = st.bills.length;
       st.bills = st.bills.filter((b) => b.bill_no);
-      if (st.bills.length < before) notes.push(`${st.name} (${st.date}): อยู่ในรถ ${st.plate} แล้ว — ข้าม ${before - st.bills.length} บิลที่ไม่มีเลขบิล`);
+      if (st.bills.length < before) notes.push(`${st.name} (${st.date}): อยู่ในรถ ${st.plate} แล้ว ข้าม ${before - st.bills.length} บิลที่ไม่มีเลขบิล`);
     }
   }
   return { stops: list, dates, errors, notes, maxSort };
@@ -326,7 +326,7 @@ export async function importDeliveryPlan({ env, actor, req }: Ctx) {
   const mode = b.mode === 'append' ? 'append' : 'replace';
   if (!Array.isArray(b.rows)) throw bad('ไม่พบข้อมูลในไฟล์');
   if (!b.rows.length) throw bad('ไฟล์ไม่มีแถวข้อมูล');
-  if (b.rows.length > MAX_ROWS) throw bad(`ไฟล์หนึ่งนำเข้าได้ไม่เกิน ${MAX_ROWS} แถว — แบ่งไฟล์ก่อน`);
+  if (b.rows.length > MAX_ROWS) throw bad(`ไฟล์หนึ่งนำเข้าได้ไม่เกิน ${MAX_ROWS} แถว แบ่งไฟล์ก่อน`);
 
   const { stops, dates, errors, notes, maxSort } = await checkImport(env, fallback, mode, b.rows as InRow[]);
   // stores not in the system yet (created on import)
@@ -347,7 +347,7 @@ export async function importDeliveryPlan({ env, actor, req }: Ctx) {
   };
   const preview = stops.map(({ vehicle_id: _v, existing_id, ...x }) => ({ ...x, existing: !!existing_id, new_store: !knownSet.has(x.code) }));
   if (b.commit !== true) return json({ stops: preview, errors, notes, summary });
-  if (errors.length) throw bad(`ไฟล์มีปัญหา ${errors.length} รายการ — แก้ไฟล์แล้วนำเข้าใหม่`);
+  if (errors.length) throw bad(`ไฟล์มีปัญหา ${errors.length} รายการ แก้ไฟล์แล้วนำเข้าใหม่`);
   if (!stops.length) throw bad('ไฟล์ไม่มีร้านค้าที่นำเข้าได้');
 
   // ids for the new plan rows (existing ones on append keep theirs); file order per day, after what the day already has

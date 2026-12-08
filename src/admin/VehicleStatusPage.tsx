@@ -13,32 +13,36 @@ import { AlertIcon, BadgeCheckIcon, CheckCircleIcon, HourglassIcon, ImageIcon, L
 import { Lightbox, type LightboxPhoto } from '../components/Lightbox';
 import { useMaster } from '../components/MasterContext';
 import { useToast } from '../components/Toast';
-import { listPpeInspections, listVehicleInspections, setVehicleApproval, setVehicleRejection } from '../lib/api';
+import { listPpeInspections, listVehicleInspections, setVehicleApproval, setVehicleRejection, signedUrls } from '../lib/api';
+import { FEATURES } from '../lib/features';
 import type { PpeInspection, VehicleInspection } from '../lib/types';
 import { errMsg, today } from '../lib/utils';
 
-type Status = 'none' | 'wait' | 'bad' | 'ok';
+type Status = 'none' | 'ppe' | 'wait' | 'bad' | 'ok';
 type Chip = 'all' | Status;
 const STATUS: Record<Status, { text: string; cls: string }> = {
   none: { text: 'ยังไม่ตรวจ', cls: 'x' },
+  ppe: { text: 'รอตรวจ PPE', cls: 'x' },
   wait: { text: 'รออนุมัติ', cls: 'w' },
   bad: { text: 'ไม่อนุมัติ', cls: 'f' },
   ok: { text: 'อนุมัติแล้ว', cls: 'p' },
 };
-const statusOf = (c?: VehicleInspection): Status => (!c ? 'none' : c.approved_at ? 'ok' : c.rejected_at ? 'bad' : 'wait');
-const FINAL_NOTE = 'อนุมัติแล้วจะยกเลิกหรือแก้ไขไม่ได้';
+const statusOf = (c?: VehicleInspection): Status =>
+  (!c ? 'none' : c.approved_at ? 'ok' : c.rejected_at ? 'bad' : c.ppe_done === false ? 'ppe' : 'wait');
+export const FINAL_NOTE = 'อนุมัติแล้วจะยกเลิกหรือแก้ไขไม่ได้';
 /** second-tap text of an approve button: approval is final, so it says so (and how many items failed) */
-const approveText = (c: VehicleInspection) =>
-  `แตะอีกครั้งเพื่ออนุมัติ${c.fail_count > 0 ? ` (ไม่ผ่าน ${c.fail_count} ข้อ)` : ''} — ${FINAL_NOTE}`;
+export const approveText = (c: VehicleInspection) =>
+  `แตะอีกครั้งเพื่ออนุมัติ${c.fail_count > 0 ? ` (ไม่ผ่าน ${c.fail_count} ข้อ)` : ''} ${FINAL_NOTE}`;
 /** quick reasons the admin can tap instead of typing */
-const QUICK_REASONS = ['ถ่ายรูปรถไม่ครบ', 'รูปไม่ชัด / ไม่ตรงกับข้อที่แจ้ง', 'หมายเหตุไม่ชัดเจน', 'รถไม่พร้อมออกงาน — แจ้งซ่อมก่อน'];
+const QUICK_REASONS = ['ถ่ายรูปรถไม่ครบ', 'รูปไม่ชัด / ไม่ตรงกับข้อที่แจ้ง', 'หมายเหตุไม่ชัดเจน', 'รถไม่พร้อมออกงาน แจ้งซ่อมก่อน'];
 
 const mdy = (iso: string) => `${iso.slice(5, 7)}/${iso.slice(8, 10)}/${iso.slice(0, 4)}`;
 const thTime = (iso?: string | null) => (iso ? new Date(iso).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit', hour12: false }) : '');
 const isoDay = (d: Date) => d.toLocaleDateString('sv-SE');
 const addDays = (iso: string, n: number) => { const d = new Date(iso + 'T00:00'); d.setDate(d.getDate() + n); return isoDay(d); };
-/** saved again by someone other than the first saver */
-const edited = (c: VehicleInspection) => !!c.updated_by && c.updated_by !== c.created_by && !!c.updated_by_name;
+/** saved again by someone other than the first saver (older rows: an approval wrote the admin there, which is not an edit) */
+const edited = (c: VehicleInspection) => !!c.updated_by && c.updated_by !== c.created_by && c.updated_by !== c.approved_by && !!c.updated_by_name;
+const km = (n: number | null | undefined) => (n == null ? '–' : n.toLocaleString('th-TH'));
 const crewOf = (c: VehicleInspection) => [c.dman_id, c.helper1_id, c.helper2_id].filter((x): x is string => !!x);
 
 interface Row {
@@ -64,6 +68,13 @@ export function VehicleStatusPage() {
   const [openId, setOpenId] = useState<string | null>(null);
   // photos taken around the vehicle, opened from the รูปภาพ column
   const [photosOf, setPhotosOf] = useState<VehicleInspection | null>(null);
+  // dashboard photo of the return mileage, opened from "เลขไมล์หลังกลับถึงสาขา"
+  const [odo, setOdo] = useState<LightboxPhoto | null>(null);
+  async function openOdometer(c: VehicleInspection) {
+    if (!c.ret?.photo) return;
+    const u = await signedUrls([c.ret.photo]);
+    if (u[c.ret.photo]) setOdo({ url: u[c.ret.photo], title: 'รูปหน้าปัด เลขไมล์กลับถึงสาขา', caption: `${c.plate} · ${km(c.ret.mileage)} · ${c.ret.time ?? ''} น. · ${c.ret.by}` });
+  }
   const [page, setPage] = useState(0);
 
   const load = useCallback(async () => {
@@ -106,7 +117,7 @@ export function VehicleStatusPage() {
         rows.push({ key: `none-${v.plate}`, date: applied.from, plate: v.plate, status: 'none', dman: '', helpers: '', fail: 0, filled: 0, photos: 0, ppeOk: 0, ppeTotal: 0 });
       }
     }
-    const order: Record<Status, number> = { wait: 0, bad: 1, ok: 2, none: 3 };
+    const order: Record<Status, number> = { wait: 0, bad: 1, ppe: 2, ok: 3, none: 4 };
     return rows.sort((a, b) => b.date.localeCompare(a.date) || order[a.status] - order[b.status]
       || (b.check?.inspect_time ?? '').localeCompare(a.check?.inspect_time ?? '') || a.plate.localeCompare(b.plate, 'th'));
   }, [checks, ppe, vehicles, nameOf, singleDay, applied.from]);
@@ -162,7 +173,8 @@ export function VehicleStatusPage() {
   const p = Math.min(page, pages - 1);
   const rowsOnPage = shown.slice(p * 10, p * 10 + 10);
   const opened = checks?.find((c) => c.id === openId);
-  const chips: Chip[] = singleDay ? ['all', 'wait', 'bad', 'ok', 'none'] : ['all', 'wait', 'bad', 'ok'];
+  const withPpe = (list: Chip[]): Chip[] => (FEATURES.ppeFirst ? [list[0], 'ppe', ...list.slice(1)] : list);
+  const chips: Chip[] = withPpe(singleDay ? ['all', 'wait', 'bad', 'ok', 'none'] : ['all', 'wait', 'bad', 'ok']);
 
   return (
     <>
@@ -207,7 +219,7 @@ export function VehicleStatusPage() {
             </div>
             <ConfirmButton className="btn sm" disabled={!cleanPending.length || !!busy} onConfirm={() => void approveAllClean()}
               title={`อนุมัติ: ${cleanPending.map((r) => r.plate).join(', ')}`}
-              confirmText={`แตะอีกครั้ง: อนุมัติ ${cleanPending.length} คัน — ${FINAL_NOTE}`}>อนุมัติทุกคันที่ผ่าน ({cleanPending.length})</ConfirmButton>
+              confirmText={`แตะอีกครั้ง: อนุมัติ ${cleanPending.length} คัน ${FINAL_NOTE}`}>อนุมัติทุกคันที่ผ่าน ({cleanPending.length})</ConfirmButton>
           </div>
         )}
       </section>
@@ -242,7 +254,7 @@ export function VehicleStatusPage() {
                 <thead>
                   <tr>
                     <th className="num">ลำดับ</th><th>ผลการตรวจ</th><th>สถานะอนุมัติ</th><th>รายละเอียด</th><th className="c">รูปภาพ</th>
-                    <th>ทะเบียนรถ</th><th>D-Man</th><th>ผู้ช่วย</th><th>บันทึกโดย</th><th>PPE</th><th>วันที่ตรวจ</th><th>จัดการ</th>
+                    <th>ทะเบียนรถ</th><th>D-Man</th><th>ผู้ช่วย</th><th>บันทึกโดย</th><th>PPE</th>{FEATURES.returnMileage && <><th className="num">เลขไมล์ก่อนออกงาน</th><th className="num">เลขไมล์หลังกลับถึงสาขา</th></>}<th>วันที่ตรวจ</th><th>จัดการ</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -265,6 +277,15 @@ export function VehicleStatusPage() {
                       <td>{r.helpers || '–'}</td>
                       <td>{r.check?.created_by_name || '–'}{r.check && edited(r.check) && <div className="note">แก้ไข: {r.check.updated_by_name}</div>}</td>
                       <td>{r.check ? <span className={`pill ${r.ppeOk === r.ppeTotal ? 'p' : 'w'}`}>{r.ppeOk}/{r.ppeTotal}</span> : '–'}</td>
+                      {FEATURES.returnMileage && <td className="num mono">{r.check ? km(r.check.mileage) : '–'}</td>}
+                      {FEATURES.returnMileage && <td className="num">{!r.check ? '–' : r.check.ret ? (
+                        <span className="vs-km">
+                          <span className="mono">{km(r.check.ret.mileage)}</span>
+                          <button type="button" className="vs-detail" onClick={() => void openOdometer(r.check!)} aria-label={`รูปเลขไมล์ ${r.plate}`}>☰ ดู</button>
+                        </span>
+                      ) : (
+                        <span className="note">{r.check.trip?.work_ended_at ? 'ไม่ได้กรอก' : 'ยังไม่กลับ'}</span>
+                      )}</td>}
                       <td className="mono">{mdy(r.date)}{r.check?.inspect_time ? ` ${r.check.inspect_time.slice(0, 5)}` : ''}</td>
                       <td>
                         {r.status === 'wait' && (
@@ -293,6 +314,7 @@ export function VehicleStatusPage() {
       )}
 
       {photosOf && <CarPhotos c={photosOf} onClose={() => setPhotosOf(null)} />}
+      {odo && <Lightbox photos={[odo]} start={0} onClose={() => setOdo(null)} />}
       {opened && (
         <DetailDialog c={opened} ppe={ppe} busy={busy === opened.id} onClose={() => setOpenId(null)}
           onApprove={() => approve(opened)} onReject={(reason) => reject(opened, reason)} onUnreject={() => unreject(opened)} />
@@ -318,7 +340,7 @@ function DetailDialog({ c, ppe, busy, onClose, onApprove, onReject, onUnreject }
 
   const carPhotos = photoSlots.filter((s) => c.photos?.[s.code]).map((s) => ({ key: c.photos[s.code], caption: `รูปรถ: ${s.name}` }));
   const defectPhotos = Object.entries(c.defects ?? {}).filter(([, d]) => d.photo)
-    .map(([no, d]) => ({ key: d.photo as string, caption: `ข้อ ${no}. ${checkItems.find((i) => String(i.item_no) === no)?.name ?? ''} — ${d.note || 'ไม่มีหมายเหตุ'}` }));
+    .map(([no, d]) => ({ key: d.photo as string, caption: `ข้อ ${no}. ${checkItems.find((i) => String(i.item_no) === no)?.name ?? ''} · ${d.note || 'ไม่มีหมายเหตุ'}` }));
   const urls = useSignedUrls([...defectPhotos, ...carPhotos].map((x) => x.key));
   const gallery = useMemo<(LightboxPhoto & { key: string })[]>(() => [...defectPhotos, ...carPhotos]
     .map((x) => ({ ...x, url: urls[x.key] ?? '' })).filter((x) => x.url), [defectPhotos, carPhotos, urls]);

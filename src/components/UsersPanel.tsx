@@ -77,7 +77,7 @@ export function UsersPanel() {
     const noCode = !e.code;
     return (
       <option key={e.id} value={e.id} disabled={taken || noCode}>
-        {e.code ? `${e.code} · ` : ''}{e.name || 'ยังไม่มีชื่อ'}{noCode ? ' — ยังไม่มีรหัสพนักงาน' : taken ? ' — มีบัญชีแล้ว' : ''}
+        {e.code ? `${e.code} · ` : ''}{e.name || 'ยังไม่มีชื่อ'}{noCode ? ' (ยังไม่มีรหัสพนักงาน)' : taken ? ' (มีบัญชีแล้ว)' : ''}
       </option>
     );
   });
@@ -99,7 +99,7 @@ export function UsersPanel() {
     if (!resetFor) return;
     const id = resetFor;
     const u = users.find((x) => x.id === id);
-    await run(() => resetUserPassword(id, resetPw), `ตั้งรหัสผ่านใหม่ให้ ${u ? nameOfAcc(u) : id} แล้ว${resetPw ? '' : ' (123456 — ต้องเปลี่ยนตอนเข้าครั้งแรก)'}`);
+    await run(() => resetUserPassword(id, resetPw), `ตั้งรหัสผ่านใหม่ให้ ${u ? nameOfAcc(u) : id} แล้ว${resetPw ? '' : ' (รหัส 123456 ต้องเปลี่ยนตอนเข้าครั้งแรก)'}`);
     setResetFor(null); setResetPw('');
   }
 
@@ -183,7 +183,7 @@ export function UsersPanel() {
         <dl className="user-info">
           <div><dt>เข้าสู่ระบบด้วย</dt><dd>{codeOf(u.employee_id)
             ? <><b className="mono">{codeOf(u.employee_id)}</b> <span className="note">(รหัสพนักงาน)</span></>
-            : <span className="note">— ยังไม่มีรหัสพนักงาน</span>}</dd></div>
+            : <span className="note">ยังไม่มีรหัสพนักงาน</span>}</dd></div>
           <div><dt>พนักงาน</dt><dd>{u.employee_id ? employees.find((e) => e.id === u.employee_id)?.name || 'ยังไม่มีชื่อ' : '—'}</dd></div>
           <div><dt>เข้าใช้ล่าสุด</dt><dd>{u.last_login_at ? new Date(u.last_login_at).toLocaleString('th-TH', { dateStyle: 'medium', timeStyle: 'short' }) : '—'}</dd></div>
         </dl>
@@ -219,7 +219,7 @@ export function UsersPanel() {
         </div>
         {deleteFor === u.id && (
           <form className="user-delete" onSubmit={(e) => remove(u, e)}>
-            <b>ลบบัญชีของ "{nameOfAcc(u)}" ถาวร — กู้คืนไม่ได้</b>
+            <b>ลบบัญชีของ "{nameOfAcc(u)}" ถาวร กู้คืนไม่ได้</b>
             <ul>
               <li>ลบ: บัญชี การเข้าสู่ระบบ ความยินยอม และใบขับขี่ (รวมรูป) ของบัญชีนี้</li>
               <li>ยังอยู่: บันทึกตรวจรถ / PPE / เวลาทำงาน แต่จะไม่แสดงว่าบัญชีนี้เป็นผู้บันทึก</li>

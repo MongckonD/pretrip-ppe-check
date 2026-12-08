@@ -31,6 +31,10 @@ export function checkBadge(mine: VehicleInspection[]): CheckBadge | undefined {
     };
   }
   const ok = mine.filter((c) => c.approved_at).length;
+  // switch ppeFirst: not sent to the admin until the whole crew's PPE is saved
+  if (mine.some((c) => !c.approved_at && c.ppe_done === false)) {
+    return { tone: 'wait', text: 'รอตรวจ PPE', title: 'ตรวจ PPE ให้ครบทีมก่อน แล้วจึงส่งให้หัวหน้าอนุมัติ' };
+  }
   if (ok === mine.length) {
     return { tone: 'ok', text: 'อนุมัติแล้ว', title: mine.length > 1 ? `อนุมัติแล้วครบ ${ok} คัน` : 'หัวหน้าอนุมัติการตรวจรถแล้ว' };
   }

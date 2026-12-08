@@ -24,6 +24,14 @@ export interface Env {
   FEATURE_PPE_PHOTO?: string;
   /** "1" = "ถึงสาขา" stamp API on (trip_branch_arrivals, migration 0036); needs FEATURE_MONEY_HANDOVER too — otherwise 404 */
   FEATURE_BRANCH_ARRIVAL?: string;
+  /** "1" = เลขไมล์กลับถึงสาขา on (trip_return_mileages, migration 0037): API, required before "จบงาน", admin may end work */
+  FEATURE_RETURN_MILEAGE?: string;
+  /** "1" = a vehicle check reaches the admin only after the whole crew's PPE is saved (approval refused before) */
+  FEATURE_PPE_FIRST?: string;
+  /** "1" = store safety photos (cones + wheel chocks, front / rear) before the store timer (migration 0038) */
+  FEATURE_STORE_SAFETY?: string;
+  /** "1" = an admin linked to an employee may switch to the staff page and work there as staff */
+  FEATURE_STAFF_MODE?: string;
 }
 
 export interface Ctx {
@@ -261,7 +269,7 @@ async function assertNoOpenDeliveries(env: Env, vehicleId: string, plateText: st
     `SELECT count(*) AS stores, min(plan_date) AS first_date FROM delivery_plan WHERE vehicle_id = ?1 AND plan_date >= ?2`,
   ).bind(vehicleId, todayTH()).first<{ stores: number; first_date: string | null }>();
   if (open?.stores) {
-    throw conflict(`รถ ${plateText} มีแผนส่ง ${open.stores} ร้าน ตั้งแต่วันที่ ${open.first_date} — `
+    throw conflict(`รถ ${plateText} มีแผนส่ง ${open.stores} ร้าน ตั้งแต่วันที่ ${open.first_date} `
       + 'ย้ายร้านไปรถคันอื่นหรือลบออกจากแผน (หน้าหลัก → ร้านค้าที่ต้องส่ง) ก่อน');
   }
 }
@@ -322,12 +330,23 @@ function vehOut(r: Row) {
     approved_by: r.approved_by, approved_at: r.approved_at,
     created_by: r.created_by, updated_by: r.updated_by, created_at: r.created_at, updated_at: r.updated_at,
     created_by_name: r.created_by_name ?? null, updated_by_name: r.updated_by_name ?? null,
+    // switch FEATURE_PPE_FIRST: has every crew member's PPE been saved that day?
+    ...(r.ppe_count !== undefined ? { ppe_done: Number(r.ppe_count) >= [r.dman_id, r.helper1_id, r.helper2_id].filter(Boolean).length } : {}),
+    // เลขไมล์กลับถึงสาขา (switch FEATURE_RETURN_MILEAGE): that day's work record and the return reading
+    ...(r.trip_id !== undefined ? {
+      trip: r.trip_id ? { id: r.trip_id, work_started_at: r.work_started_at ?? null, work_ended_at: r.work_ended_at ?? null } : null,
+      ret: r.ret_mileage != null ? {
+        mileage: r.ret_mileage, distance: r.mileage == null ? null : Number(r.ret_mileage) - Number(r.mileage),
+        photo: r.ret_photo, time: r.ret_at ? new Date(Date.parse(String(r.ret_at)) + 7 * 3_600_000).toISOString().slice(11, 16) : null,
+        by: r.ret_by ?? '',
+      } : null,
+    } : {}),
   };
 }
 
-/** display name of the staff account whose id is in column `col`; admin accounts (approve, save for a team) give NULL */
+/** display name of the account whose id is in column `col` (only staff pages write created_by / updated_by of a check) */
 const userNameSql = (col: string) =>
-  `(SELECT coalesce(nullif(u.display_name, ''), e.name, u.id) FROM users u LEFT JOIN employees e ON e.id = u.employee_id WHERE u.id = ${col} AND u.role <> 'admin')`;
+  `(SELECT coalesce(nullif(u.display_name, ''), e.name, u.id) FROM users u LEFT JOIN employees e ON e.id = u.employee_id WHERE u.id = ${col})`;
 
 /**
  * Vehicle checks for a day / month / range, with the same fields as v_vehicle_inspection_summary.
@@ -336,15 +355,24 @@ const userNameSql = (col: string) =>
  */
 export async function listVehicleInspections({ env, url }: Ctx) {
   const f = dateFilter(url);
+  const mileage = env.FEATURE_RETURN_MILEAGE === '1';
+  const ppeFirst = env.FEATURE_PPE_FIRST === '1';
   const { results: rows } = await env.DB.prepare(
     `SELECT vi.id, vi.inspect_date, vi.month, vi.inspect_time, vi.vehicle_id, v.plate, v.type AS vehicle_type, vi.mileage,
             vi.dman_id, vi.helper1_id, vi.helper2_id, vi.declared_result, vi.line_photo_sent, vi.note, vi.source,
             vi.approved_by, vi.approved_at, vi.created_by, vi.updated_by, vi.created_at, vi.updated_at,
             vi.rejected_at, vi.rejected_by, vi.reject_reason,
             ${userNameSql('vi.created_by')} AS created_by_name, ${userNameSql('vi.updated_by')} AS updated_by_name
+            ${ppeFirst ? `, (SELECT count(*) FROM ppe_inspections p WHERE p.inspect_date = vi.inspect_date
+                AND p.employee_id IN (vi.dman_id, vi.helper1_id, vi.helper2_id)) AS ppe_count` : ''}
+            ${mileage ? `, t.id AS trip_id, t.work_started_at, t.work_ended_at,
+              rm.mileage AS ret_mileage, rm.r2_key AS ret_photo, rm.recorded_at AS ret_at,
+              (SELECT coalesce(nullif(u.display_name, ''), e.name, u.id) FROM users u LEFT JOIN employees e ON e.id = u.employee_id WHERE u.id = rm.recorded_by) AS ret_by` : ''}
      FROM vehicle_inspections vi
      JOIN vehicles v  ON v.id = vi.vehicle_id
      JOIN employees d ON d.id = vi.dman_id
+     ${mileage ? `LEFT JOIN trip_activities t ON t.activity_date = vi.inspect_date AND t.vehicle_id = vi.vehicle_id
+     LEFT JOIN trip_return_mileages rm ON rm.trip_activity_id = t.id` : ''}
      WHERE ${f.sql.replace(/inspect_date/g, 'vi.inspect_date')}
      ORDER BY vi.inspect_date, vi.inspect_time IS NULL, vi.inspect_time, v.plate`,
   ).bind(...f.args).all<Row>();
@@ -839,11 +867,22 @@ function approval(table: 'vehicle_inspections' | 'ppe_inspections', approve: boo
     if (approve === !!cur.approved_at) return json({ ok: true, approved: approve }); // already in that state
     // a vehicle check's approval is final: it cannot be undone
     if (!approve && table === 'vehicle_inspections') throw conflict('อนุมัติแล้ว ยกเลิกหรือแก้ไขการอนุมัติไม่ได้');
+    // switch FEATURE_PPE_FIRST: a vehicle check is approved only once the whole crew's PPE is saved that day
+    if (approve && table === 'vehicle_inspections' && env.FEATURE_PPE_FIRST === '1') {
+      const p = await env.DB.prepare(
+        `SELECT (CASE WHEN vi.helper1_id IS NULL THEN 1 ELSE 2 END + CASE WHEN vi.helper2_id IS NULL THEN 0 ELSE 1 END) AS crew,
+                (SELECT count(*) FROM ppe_inspections x WHERE x.inspect_date = vi.inspect_date
+                  AND x.employee_id IN (vi.dman_id, vi.helper1_id, vi.helper2_id)) AS done
+           FROM vehicle_inspections vi WHERE vi.id = ?1`,
+      ).bind(id).first<{ crew: number; done: number }>();
+      if (p && p.done < p.crew) throw conflict('ทีมนี้ยังตรวจ PPE ไม่ครบ');
+    }
+    // the admin is kept in approved_by + audit_log only: updated_by stays the staff member who saved it ("บันทึกโดย")
     await env.DB.batch([
       approve
-        ? env.DB.prepare(`UPDATE ${table} SET approved_by = ?2, approved_at = ${NOW_SQL}, updated_by = ?2${
+        ? env.DB.prepare(`UPDATE ${table} SET approved_by = ?2, approved_at = ${NOW_SQL}${
             table === 'vehicle_inspections' ? `, rejected_at = NULL, rejected_by = NULL, reject_reason = ''` : ''} WHERE id = ?1`).bind(id, actor.id)
-        : env.DB.prepare(`UPDATE ${table} SET approved_by = NULL, approved_at = NULL, updated_by = ?2 WHERE id = ?1`).bind(id, actor.id),
+        : env.DB.prepare(`UPDATE ${table} SET approved_by = NULL, approved_at = NULL WHERE id = ?1`).bind(id),
       audit(env, actor, approve ? 'approve' : 'unapprove', table, id),
     ]);
     return json({ ok: true, approved: approve });
@@ -962,7 +1001,9 @@ const USED_PHOTO_KEYS_SQL = `
   UNION
   SELECT photo_r2_key AS k FROM vehicle_inspection_results WHERE photo_r2_key IN (SELECT value FROM json_each(?1))
   UNION
-  SELECT r2_key AS k FROM ppe_team_photos WHERE r2_key IN (SELECT value FROM json_each(?1))`;
+  SELECT r2_key AS k FROM ppe_team_photos WHERE r2_key IN (SELECT value FROM json_each(?1))
+  UNION
+  SELECT r2_key AS k FROM trip_return_mileages WHERE r2_key IN (SELECT value FROM json_each(?1))`;
 
 /** Delete photos that are not used by any saved inspection (e.g. replaced before saving). */
 export async function deletePhotos({ env, actor, req }: Ctx) {

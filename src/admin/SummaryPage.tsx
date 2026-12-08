@@ -2,14 +2,20 @@
  * Admin report "สรุปผลการทำงาน" (/admin/summary): one table for any date range (day / month / custom),
  * laid out like a monitoring screen — filters on top, summary cards, then 1 row per vehicle per day:
  *   ลำดับ · วันที่ · ทะเบียนรถ · D-Man · Helper1 · Helper2 · ตรวจรถ · PPE · เริ่ม · จบ · เวลาทำงาน · สถานะ
+ * A day still running has "จบงานแทน" (tap twice, switch returnMileage): the server ends it at the team's last saved time.
+ * A row still waiting (รออนุมัติ) has "✓ อนุมัติ" (tap twice) in its สถานะ cell; ไม่อนุมัติ (needs a reason) stays on สถานะรถ.
  * Total / average hours per employee for any range: button "กดเพื่อดูชั่วโมงรวม" (HoursDialog).
  * The same per-day data is in the database view v_vehicle_day_summary.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { ConfirmButton } from '../components/ConfirmButton';
 import { ComboText } from '../components/Fields';
 import { useMaster } from '../components/MasterContext';
-import { listPpeInspections, listTripActivities, listVehicleInspections } from '../lib/api';
+import { useToast } from '../components/Toast';
+import { adminEndWork, listPpeInspections, listTripActivities, listVehicleInspections, setVehicleApproval } from '../lib/api';
+import { FEATURES } from '../lib/features';
+import { approveText } from './VehicleStatusPage';
 import type { PpeInspection, TripActivity, VehicleInspection } from '../lib/types';
 import { AlertIcon, CheckCircleIcon, HourglassIcon, ListIcon, SearchIcon, TimerIcon } from '../components/Icons';
 import { downloadText, errMsg, toCsv, today } from '../lib/utils';
@@ -26,8 +32,9 @@ const monthStart = (iso: string) => iso.slice(0, 8) + '01';
 const monthEnd = (iso: string) => { const d = new Date(iso.slice(0, 8) + '01T00:00'); d.setMonth(d.getMonth() + 1); d.setDate(0); return isoDay(d); };
 const minOf = (a: string, b: string) => (a < b ? a : b);
 
-type Status = 'wait' | 'ok' | 'bad';
+type Status = 'ppe' | 'wait' | 'ok' | 'bad';
 const STATUS: Record<Status, { text: string; cls: string }> = {
+  ppe: { text: 'รอตรวจ PPE', cls: 'x' },
   wait: { text: 'รออนุมัติ', cls: 'w' },
   ok: { text: 'อนุมัติแล้ว', cls: 'p' },
   bad: { text: 'ไม่อนุมัติ', cls: 'f' },
@@ -36,7 +43,7 @@ const STATUS: Record<Status, { text: string; cls: string }> = {
 interface Row {
   id: string; date: string; time: string; plate: string; dman: string; h1: string; h2: string;
   fail: number; ppeOk: number; ppeTotal: number; start: string; end: string;
-  minutes: number; started: boolean; running: boolean; status: Status;
+  minutes: number; started: boolean; running: boolean; status: Status; check: VehicleInspection; tripId: string | null;
 }
 
 interface Filters {
@@ -79,7 +86,8 @@ function useRows(d: Data | null): Row[] {
         fail: r.fail_count, ppeOk: crew.filter((id) => ppe.some((p) => p.employee_id === id && p.status === 'ครบ')).length, ppeTotal: crew.length,
         start: trip?.start_time ?? '', end: trip?.end_time ?? '',
         minutes, started: !!trip, running: !!trip && !trip.work_ended_at,
-        status: (r.approved_at ? 'ok' : r.rejected_at ? 'bad' : 'wait') as Status,
+        status: (r.approved_at ? 'ok' : r.rejected_at ? 'bad' : r.ppe_done === false ? 'ppe' : 'wait') as Status,
+        check: r, tripId: trip?.id ?? null,
       };
     });
   }, [d, nameOf]);
@@ -158,6 +166,7 @@ export function SummaryPage() {
             <span className="ro-label">สถานะอนุมัติ</span>
             <select aria-label="สถานะอนุมัติ" value={draft.status} onChange={(e) => set('status', e.target.value as Filters['status'])}>
               <option value="">— ทั้งหมด —</option>
+              {FEATURES.ppeFirst && <option value="ppe">รอตรวจ PPE</option>}
               <option value="wait">รออนุมัติ</option>
               <option value="ok">อนุมัติแล้ว</option>
               <option value="bad">ไม่อนุมัติ</option>
@@ -186,7 +195,7 @@ export function SummaryPage() {
 
       {!data && !error && <div className="empty">กำลังโหลด…</div>}
       {data && <SummaryCards rows={rows} />}
-      {data && <ReportTable rows={rows} from={applied.from} to={applied.to} />}
+      {data && <ReportTable rows={rows} from={applied.from} to={applied.to} onChanged={load} />}
       {hoursOpen && <HoursDialog from={applied.from} to={applied.to} onClose={() => setHoursOpen(false)} />}
     </>
   );
@@ -342,8 +351,24 @@ function SummaryCards({ rows }: { rows: Row[] }) {
 
 const PAGE_SIZE = 10;
 
-function ReportTable({ rows, from, to }: { rows: Row[]; from: string; to: string }) {
+function ReportTable({ rows, from, to, onChanged }: { rows: Row[]; from: string; to: string; onChanged: () => Promise<void> }) {
   const [page, setPage] = useState(0);
+  const [busy, setBusy] = useState('');
+  const toast = useToast();
+  /** "จบงานแทน": the team forgot to press จบงาน (end time = their last saved time that day) */
+  async function endWork(r: Row) {
+    if (!r.tripId) return;
+    setBusy(`end-${r.id}`);
+    try { const x = await adminEndWork(r.tripId); toast(`จบงานรถ ${r.plate} แล้ว · ${new Date(x.work_ended_at).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit', hour12: false })} น.`); await onChanged(); }
+    catch (e) { toast('ไม่สำเร็จ: ' + errMsg(e)); }
+    finally { setBusy(''); }
+  }
+  async function approve(r: Row) {
+    setBusy(r.id);
+    try { await setVehicleApproval(r.id, true); toast(`อนุมัติรถ ${r.plate} แล้ว`); await onChanged(); }
+    catch (e) { toast('ไม่สำเร็จ: ' + errMsg(e)); }
+    finally { setBusy(''); }
+  }
   useEffect(() => { setPage(0); }, [rows]);
   const pages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
   const p = Math.min(page, pages - 1);
@@ -371,7 +396,7 @@ function ReportTable({ rows, from, to }: { rows: Row[]; from: string; to: string
               <tr>
                 <th className="num">ลำดับ</th><th>วันที่</th><th>ทะเบียนรถ</th><th>D-Man</th><th>Helper1</th><th>Helper2</th>
                 <th>ตรวจรถ</th><th>PPE</th><th className="num">เริ่ม</th><th className="num">จบ</th><th className="num">เวลาทำงาน</th>
-                <th>สถานะ</th>
+                <th>สถานะ</th><th className="rp-act">อนุมัติ</th>{FEATURES.returnMileage && <th className="rp-act">จบงาน</th>}
               </tr>
             </thead>
             <tbody>
@@ -389,6 +414,23 @@ function ReportTable({ rows, from, to }: { rows: Row[]; from: string; to: string
                   <td className="num">{r.end || '–'}</td>
                   <td className="num">{r.running ? <span className="pill w">กำลังทำงาน</span> : r.started ? hm(r.minutes) : '–'}</td>
                   <td><span className={`pill ${STATUS[r.status].cls}`}>● {STATUS[r.status].text}</span></td>
+                  <td className="rp-act">
+                    {r.status === 'wait' && (
+                      <ConfirmButton className="btn sm vs-approve" disabled={!!busy} onConfirm={() => void approve(r)} title={approveText(r.check)}
+                        confirmText={r.check.fail_count > 0 ? `แตะอีกครั้ง (ไม่ผ่าน ${r.check.fail_count} ข้อ)` : 'แตะอีกครั้งเพื่ออนุมัติ'}>
+                        {busy === r.id ? 'กำลังอนุมัติ…' : '✓ อนุมัติ'}
+                      </ConfirmButton>
+                    )}
+                  </td>
+                  {FEATURES.returnMileage && (
+                    <td className="rp-act">
+                      {r.running && r.tripId && (
+                        <ConfirmButton className="btn sm ghost rp-end" disabled={!!busy} onConfirm={() => void endWork(r)} confirmText="แตะอีกครั้งเพื่อจบงาน">
+                          {busy === `end-${r.id}` ? 'กำลังจบงาน…' : 'จบงานแทน'}
+                        </ConfirmButton>
+                      )}
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>

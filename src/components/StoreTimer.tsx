@@ -95,16 +95,16 @@ export function StoreTimer({ plate, stops, reload, refreshKey, goWork }: {
   useTick(!!active && !active.endedAt);
 
   const start = (s: DeliveryStop) => {
-    if (ended) { toast('จบงานแล้ว — จับเวลาร้านค้าไม่ได้'); return; }
+    if (ended) { toast('จบงานแล้ว จับเวลาร้านค้าไม่ได้'); return; }
     if (!started) { toast('กด "เริ่มการทำงาน" ก่อน จึงจะจับเวลาร้านค้าได้'); return; }
-    return act(() => startStoreVisit(s.id), `เริ่มจับเวลา ${s.name} — รถจอดหน้าร้าน`);
+    return act(() => startStoreVisit(s.id), `เริ่มจับเวลา ${s.name} รถจอดหน้าร้าน`);
   };
   const leave = () => activeStop?.visit && act(() => endStoreVisit(activeStop.visit!.id));
   const resume = () => activeStop?.visit && act(() => resumeStoreVisit(activeStop.visit!.id));
   const cancel = () => activeStop?.visit && act(() => deleteStoreVisit(activeStop.visit!.id), `ยกเลิก ${activeStop.name} แล้ว`);
   const save = (x: Delivery) => activeStop?.visit && x.cases != null && act(
     () => saveStoreVisit(activeStop.visit!.id, { cases: x.cases!, skus: x.skus ?? null, distance_m: x.distanceM ?? null, method: x.method ?? null }),
-    `บันทึก ${activeStop.name} แล้ว — เลือกร้านถัดไปได้เลย`,
+    `บันทึก ${activeStop.name} แล้ว`,
   );
   async function markFailed(s: DeliveryStop) {
     if (!failNote.trim()) { toast('เขียนหมายเหตุก่อนว่าทำไมส่งไม่สำเร็จ'); return; }
@@ -137,7 +137,7 @@ export function StoreTimer({ plate, stops, reload, refreshKey, goWork }: {
             <span>เวลาที่ร้านนี้</span>
             <b className="mono">{clock(visitSeconds(active))}</b>
           </div>
-          <button type="button" className="btn work-btn sv-big end" disabled={busy} onClick={leave}>■ รถออกจากร้าน — จบร้านนี้</button>
+          <button type="button" className="btn work-btn sv-big end" disabled={busy} onClick={leave}>■ รถออกจากร้าน จบร้านนี้</button>
           <ConfirmButton className="sv-cancel" disabled={busy} onConfirm={cancel} confirmText="แตะอีกครั้งเพื่อยกเลิกร้านนี้ (เวลาที่จับไว้จะหาย)">ยกเลิกร้านนี้</ConfirmButton>
         </div>
       )}
@@ -147,14 +147,14 @@ export function StoreTimer({ plate, stops, reload, refreshKey, goWork }: {
       {/* not started work yet: the list and bills can be read, timing is locked */}
       {work === null && !active && (
         <div className="st-locked" role="status">
-          <span><b>ยังไม่ได้เริ่มการทำงาน</b> — กด "เริ่มการทำงาน" ของรถ {plate} ก่อน จึงจะจับเวลาร้านค้าได้</span>
+          <span><b>ยังไม่ได้เริ่มการทำงาน</b> กด "เริ่มการทำงาน" ของรถ {plate} ก่อน จึงจะจับเวลาร้านค้าได้</span>
           {goWork && <button type="button" className="btn sm" onClick={goWork}>ไปที่บันทึกเวลาการทำงาน</button>}
         </div>
       )}
       {/* work ended: the day is closed, the list stays readable */}
       {ended && !active && (
         <div className="st-locked" role="status">
-          <span><b>จบงานแล้ว{work?.ended ? ` (${work.ended} น.)` : ''}</b> — จับเวลาร้านค้าและเปลี่ยนสถานะร้านไม่ได้แล้ว</span>
+          <span><b>จบงานแล้ว{work?.ended ? ` (${work.ended} น.)` : ''}</b> จับเวลาร้านค้าและเปลี่ยนสถานะร้านไม่ได้แล้ว</span>
         </div>
       )}
 
@@ -188,12 +188,12 @@ export function StoreTimer({ plate, stops, reload, refreshKey, goWork }: {
                       <span className="st-fail-note">หมายเหตุ: {failed.note}</span>
                     </span>
                   ) : running ? (
-                    <span className="st-status running">● กำลังส่ง — ดูตัวจับเวลาด้านบน</span>
+                    <span className="st-status running">● กำลังส่ง</span>
                   ) : (
                     <button type="button" className="btn sm st-start" disabled={busy || !!active || !started}
                       title={ended ? 'จบงานแล้ว' : started ? undefined : 'กด "เริ่มการทำงาน" ก่อน'}
                       onClick={() => start(s)}>
-                      ▶ รถจอดแล้ว — เริ่มส่งร้านนี้
+                      ▶ รถจอดแล้ว เริ่มส่งร้านนี้
                     </button>
                   )}
                   <button type="button" className="dl-bills-btn" aria-expanded={openIds.has(s.id)} onClick={() => toggle(s.id)}>
@@ -215,7 +215,7 @@ export function StoreTimer({ plate, stops, reload, refreshKey, goWork }: {
               </div>
               {open && failFor === s.id && (
                 <form className="st-fail-form" onSubmit={(e) => { e.preventDefault(); markFailed(s); }}>
-                  <b>ส่งไม่สำเร็จ — {s.name}</b>
+                  <b>ส่งไม่สำเร็จ: {s.name}</b>
                   <label><span>หมายเหตุ <em className="req">*</em></span>
                     <textarea rows={2} maxLength={300} value={failNote} placeholder="เช่น ร้านปิดเพราะเจ้าของไม่อยู่ โทรแล้วไม่รับสาย"
                       onChange={(e) => setFailNote(e.target.value)} />

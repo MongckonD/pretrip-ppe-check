@@ -82,7 +82,7 @@ export function ImportEmployees() {
       const sheet = await readSheet(file);
       // header row = first row (within the first 10) that has an employee-code column
       const h = sheet.slice(0, 10).findIndex((r) => r.some((c) => fieldOf(c) === 'code'));
-      if (h < 0) throw new Error(`ไม่พบหัวคอลัมน์ "${HEAD.code}" ในไฟล์ — ใช้ไฟล์ตัวอย่างเป็นแบบ`);
+      if (h < 0) throw new Error(`ไม่พบหัวคอลัมน์ "${HEAD.code}" ในไฟล์ ใช้ไฟล์ตัวอย่างเป็นแบบ`);
       const cols = sheet[h].map(fieldOf);
       const list: ImportRowIn[] = [];
       sheet.slice(h + 1).forEach((r, i) => {
@@ -120,7 +120,7 @@ export function ImportEmployees() {
     } catch (e) {
       // chunks already sent stay imported; show what went in and what failed
       setDone(out); setStep('done');
-      setError(`นำเข้าไม่ครบ: ${errMsg(e)} — นำเข้าแล้ว ${out.length} แถว เลือกไฟล์เดิมอีกครั้งเพื่อทำต่อ (แถวที่เข้าแล้วจะขึ้นว่า "มีอยู่แล้ว")`);
+      setError(`นำเข้าไม่ครบ: ${errMsg(e)} นำเข้าแล้ว ${out.length} แถว เลือกไฟล์เดิมอีกครั้งเพื่อทำต่อ`);
       await reload();
     }
   }

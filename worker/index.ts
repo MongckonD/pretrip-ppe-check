@@ -87,6 +87,9 @@ const ROUTES: Route[] = [
   { m: 'PUT', re: /^\/api\/store-photos\/([^/]+)\/equipment\/([a-z_]+)$/, h: sp.putEquipmentPhoto },
   { m: 'GET', re: /^\/api\/store-photos\/([^/]+)\/equipment\/([a-z_]+)$/, h: sp.getEquipmentPhoto },
   { m: 'DELETE', re: /^\/api\/store-photos\/([^/]+)\/equipment\/([a-z_]+)$/, h: sp.deleteEquipmentPhoto },
+  { m: 'POST', re: /^\/api\/store-photos\/([^/]+)\/safety$/, h: sp.addSafetyPhoto },
+  { m: 'GET', re: /^\/api\/store-photos\/([^/]+)\/safety\/([^/]+)$/, h: sp.getSafetyPhoto },
+  { m: 'DELETE', re: /^\/api\/store-photos\/([^/]+)\/safety\/([^/]+)$/, h: sp.deleteSafetyPhoto },
   { m: 'DELETE', re: /^\/api\/store-photos\/([^/]+)\/image$/, h: sp.deleteStoreFrontPhoto },
   // ยกเลิกร้าน (with a reason) / "กดผิด" (migration 0034)
   { m: 'POST', re: /^\/api\/store-photos\/([^/]+)\/cancel$/, h: sp.cancelStore },
@@ -125,6 +128,9 @@ const ROUTES: Route[] = [
   { m: 'GET', re: /^\/api\/trip-activities\/([^/]+)\/arrive$/, h: money.getBranchArrival },
   { m: 'POST', re: /^\/api\/trip-activities\/([^/]+)\/arrive$/, h: money.stampBranchArrival },
   { m: 'DELETE', re: /^\/api\/trip-activities\/([^/]+)\/arrive$/, h: money.undoBranchArrival },
+  { m: 'GET', re: /^\/api\/trip-activities\/([^/]+)\/return-mileage$/, h: money.getReturnMileage },
+  { m: 'PUT', re: /^\/api\/trip-activities\/([^/]+)\/return-mileage$/, h: money.saveReturnMileage },
+  { m: 'POST', re: /^\/api\/admin\/trip-activities\/([^/]+)\/end$/, h: trip.adminEndWork },
 
   { m: 'POST', re: /^\/api\/photos$/, h: r.uploadPhoto },
   { m: 'POST', re: /^\/api\/photos\/delete$/, h: r.deletePhotos },
@@ -183,11 +189,22 @@ function isStaticFile(pathname: string): boolean {
   return /\.[a-z0-9]+$/i.test(last) && !/\.html?$/i.test(last);
 }
 
-async function signedInRole(req: Request, env: Env, exec: ExecutionContext): Promise<'admin' | 'user' | null> {
+/**
+ * โหมดพนักงาน (switch FEATURE_STAFF_MODE): an admin account linked to an employee may also use the staff page.
+ * Pages: the cookie pt_mode=staff (set by the "หน้าพนักงาน" button) lets such an admin open / instead of /admin/.
+ * API: calls from the staff page carry x-pretrip-mode: staff, and for such an admin the request runs as a staff
+ * account (role user): every staff rule applies and admin routes refuse. Calls from /admin/ stay admin.
+ */
+const staffModeOk = (env: Env, actor: { role: string; employee_id: string | null }) =>
+  env.FEATURE_STAFF_MODE === '1' && actor.role === 'admin' && !!actor.employee_id;
+const wantsStaffPage = (req: Request) => /(?:^|;\s*)pt_mode=staff(?:;|$)/.test(req.headers.get('cookie') ?? '');
+
+async function signedInRole(req: Request, env: Env, exec: ExecutionContext): Promise<'admin' | 'user' | 'both' | null> {
   try {
     const actor = await authenticate(req, env, exec);
     // an admin who still has to change a temporary password stays on the staff page's password screen
     if (actor.must_change_password) return 'user';
+    if (staffModeOk(env, actor) && wantsStaffPage(req)) return 'both';
     return actor.role === 'admin' ? 'admin' : 'user';
   } catch (e) {
     if (e instanceof HttpError) return null;
@@ -208,9 +225,9 @@ async function servePage(req: Request, env: Env, exec: ExecutionContext): Promis
   const wantsAdmin = isAdminPath(url.pathname);
 
   if (role === 'admin' && !wantsAdmin) return redirect(ADMIN_HOME);
-  if (role !== 'admin' && wantsAdmin) return redirect(STAFF_HOME);
+  if (role !== 'admin' && role !== 'both' && wantsAdmin) return redirect(STAFF_HOME);
 
-  const page = await env.ASSETS.fetch(new Request(new URL(role === 'admin' ? ADMIN_HOME : STAFF_HOME, url.origin), {
+  const page = await env.ASSETS.fetch(new Request(new URL(role === 'admin' || (role === 'both' && wantsAdmin) ? ADMIN_HOME : STAFF_HOME, url.origin), {
     method: req.method, headers: { accept: 'text/html' },
   }));
   const res = withSecurityHeaders(page);
@@ -252,7 +269,8 @@ async function handleApi(req: Request, env: Env, exec: ExecutionContext): Promis
 
   if ('pub' in route) return route.pub(req, env, exec);
 
-  const actor = await authenticate(req, env, exec);
+  let actor = await authenticate(req, env, exec);
+  if (staffModeOk(env, actor) && req.headers.get('x-pretrip-mode') === 'staff') actor = { ...actor, role: 'user' };
   if (actor.must_change_password && !route.duringPasswordChange) {
     return errorResponse(403, 'กรุณาเปลี่ยนรหัสผ่านชั่วคราวก่อนใช้งาน');
   }

@@ -6,7 +6,7 @@
  *   - LicenseBanner: reminder on every page when the licence is expiring or expired
  */
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { CalendarIcon, CameraIcon, HashIcon, LogoutIcon, UserIcon } from '../components/Icons';
+import { CalendarIcon, CameraIcon, HashIcon, LogoutIcon, RepeatIcon, UserIcon } from '../components/Icons';
 import { useToast } from '../components/Toast';
 import { licensePhotoUrl, saveMyLicense } from '../lib/api';
 import {
@@ -80,7 +80,7 @@ export function LicenseCapture({ onSaved, submitLabel, onCancel }: {
       }));
       if (!Object.values(parsed).some(Boolean)) setError('อ่านข้อมูลจากรูปไม่ได้ ถ่ายใหม่ให้ชัดขึ้น หรือกรอกข้อมูลเอง');
     } catch (e) {
-      if (id === run.current) { setFound({}); setError(`อ่านข้อมูลอัตโนมัติไม่สำเร็จ (${errMsg(e)}) กรอกข้อมูลเองได้`); }
+      if (id === run.current) { setFound({}); setError(`อ่านข้อมูลจากรูปไม่สำเร็จ (${errMsg(e)}) กรอกเองได้`); }
     } finally {
       if (id === run.current) setOcr(null);
     }
@@ -148,7 +148,7 @@ export function LicenseCapture({ onSaved, submitLabel, onCancel }: {
       </div>
       {preview && preview.status !== 'ok' && (
         <div className={`lic-warn ${preview.status}`}>
-          {preview.status === 'expired' ? 'ใบขับขี่นี้หมดอายุแล้ว' : `ใบขับขี่นี้จะหมดอายุใน ${preview.days_left} วัน`} — กรุณาต่ออายุ
+          {preview.status === 'expired' ? 'ใบขับขี่นี้หมดอายุแล้ว' : `ใบขับขี่นี้จะหมดอายุใน ${preview.days_left} วัน`} กรุณาต่ออายุ
         </div>
       )}
       {error && <div className="error">{error}</div>}
@@ -165,14 +165,17 @@ export function LicenseCapture({ onSaved, submitLabel, onCancel }: {
  * Required step after login (no licence on file yet)
  * ------------------------------------------------------------------- */
 
-export function LicenseOnboarding({ onSaved, onLogout, onSkip }: {
-  onSaved: (i: LicenseInfo) => void; onLogout: () => void; onSkip?: () => void;
+export function LicenseOnboarding({ onSaved, onLogout, onSkip, onBackToAdmin }: {
+  onSaved: (i: LicenseInfo) => void; onLogout: () => void; onSkip?: () => void; onBackToAdmin?: () => void;
 }) {
   return (
     <div className="lic-screen">
       <header className="lic-bar">
         <b>ใบขับขี่</b>
-        <button className="lic-bar-out" onClick={onLogout}><LogoutIcon /> ออกจากระบบ</button>
+        <span className="lic-bar-btns">
+          {onBackToAdmin && <button className="lic-bar-out" onClick={onBackToAdmin}><RepeatIcon /> กลับหน้าแอดมิน</button>}
+          <button className="lic-bar-out" onClick={onLogout}><LogoutIcon /> ออกจากระบบ</button>
+        </span>
       </header>
       <main className="lic-screen-body">
         <p className="lic-lead">กรุณาถ่ายรูปใบขับขี่และกรอกข้อมูลให้ครบก่อนเข้าหน้าหลัก</p>
