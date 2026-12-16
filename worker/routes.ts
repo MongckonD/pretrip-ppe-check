@@ -628,9 +628,12 @@ export async function deleteVehicleInspection({ env, actor, params, exec }: Ctx)
   requireStaff(actor);
   const id = decodeURIComponent(params[0]);
   const cur = await env.DB.prepare(
-    `SELECT v.id, v.inspect_date, v.approved_at, vh.plate FROM vehicle_inspections v JOIN vehicles vh ON vh.id = v.vehicle_id WHERE v.id = ?1`,
-  ).bind(id).first<{ id: string; inspect_date: string; approved_at: string | null; plate: string }>();
+    `SELECT v.id, v.inspect_date, v.approved_at, vh.plate, v.created_by, v.dman_id, v.helper1_id, v.helper2_id
+       FROM vehicle_inspections v JOIN vehicles vh ON vh.id = v.vehicle_id WHERE v.id = ?1`,
+  ).bind(id).first<CheckOwner & { id: string; inspect_date: string; approved_at: string | null; plate: string }>();
   if (!cur) throw notFound('ไม่พบบันทึกนี้');
+  // only the team of this check may delete it (before: any staff account that knew the id could)
+  assertMyCheck(actor, cur, cur.plate);
   if (cur.approved_at) throw conflict('รายการนี้หัวหน้าอนุมัติแล้ว ลบไม่ได้');
   const { results } = await env.DB.prepare(INSPECTION_PHOTO_KEYS_SQL).bind(id).all<{ k: string }>();
   await env.DB.batch([
@@ -826,9 +829,24 @@ export async function savePpeInspections({ env, actor, req }: Ctx) {
 export async function deletePpeInspection({ env, actor, params }: Ctx) {
   requireStaff(actor);
   const id = decodeURIComponent(params[0]);
-  const cur = await env.DB.prepare(`SELECT id, inspect_date, employee_id, approved_at FROM ppe_inspections WHERE id = ?1`)
-    .bind(id).first<{ id: string; inspect_date: string; employee_id: string; approved_at: string | null }>();
+  // with the same day's vehicle check of the same vehicle (its crew = the team allowed to delete)
+  const cur = await env.DB.prepare(
+    `SELECT p.id, p.inspect_date, p.employee_id, p.approved_at, p.created_by AS ppe_by, vh.plate,
+            vi.created_by, vi.dman_id, vi.helper1_id, vi.helper2_id
+       FROM ppe_inspections p
+       LEFT JOIN vehicles vh ON vh.id = p.vehicle_id
+       LEFT JOIN vehicle_inspections vi ON vi.inspect_date = p.inspect_date AND vi.vehicle_id = p.vehicle_id
+      WHERE p.id = ?1`,
+  ).bind(id).first<{ id: string; inspect_date: string; employee_id: string; approved_at: string | null; ppe_by: string | null; plate: string | null }
+    & { created_by: string | null; dman_id: string | null; helper1_id: string | null; helper2_id: string | null }>();
   if (!cur) throw notFound('ไม่พบบันทึกนี้');
+  // only the team may delete (before: any staff account that knew the id could): whoever saved it,
+  // the person it is about, or the crew of that day's vehicle check
+  const own = cur.ppe_by === actor.id || (!!actor.employee_id && actor.employee_id === cur.employee_id);
+  if (!own) {
+    if (!cur.dman_id) throw forbidden('PPE รายการนี้ไม่ได้อยู่ในทีมของคุณ');
+    assertMyCheck(actor, { created_by: cur.created_by, dman_id: cur.dman_id, helper1_id: cur.helper1_id, helper2_id: cur.helper2_id }, cur.plate ?? '');
+  }
   if (cur.approved_at) throw conflict('รายการนี้หัวหน้าอนุมัติแล้ว ลบไม่ได้');
   await env.DB.batch([
     audit(env, actor, 'delete', 'ppe_inspections', id, { date: cur.inspect_date, employee: cur.employee_id }),
