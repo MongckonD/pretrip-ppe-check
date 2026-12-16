@@ -20,7 +20,8 @@ import { createConnection } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-const PORT = 8787;
+// TEST_PORT=8788 npm run test:delivery → another port when 8787 is busy (e.g. a second project on this computer)
+const PORT = Number(process.env.TEST_PORT) || 8787;
 const BASE = `http://127.0.0.1:${PORT}`;
 /** SWITCHES_OFF=1 → the Worker runs like the live site: PPE team photo, ถึงสาขา and เลขไมล์กลับ switched off */
 const SWITCHES_OFF = process.env.SWITCHES_OFF === '1';
@@ -201,6 +202,33 @@ const giveMileage = (tripId) => {
 let ACTIVE_ITEMS = [];
 const allPass = () => Object.fromEntries(ACTIVE_ITEMS.map((n) => [n, 1]));
 const dbErr = (command) => { try { sql(command); return 'ok'; } catch (e) { return `${e.message} ${e.stdout ?? ''} ${e.stderr ?? ''}`; } };
+
+/** delete a not-yet-approved vehicle check / PPE sheet: only its own team (before: any staff account that knew the id) */
+async function deleteTeamTests(staffToken, otherToken) {
+  section('delete only your own team\'s check / PPE');
+  const staff = api(staffToken), other = api(otherToken);
+  // 80-5678 today belongs to another team (D-Man EMP03, saved by staff2); staff1 is EMP01
+  const vi = sql(`SELECT id FROM vehicle_inspections WHERE inspect_date = ${q(TODAY)} AND vehicle_id = (SELECT id FROM vehicles WHERE plate = '80-5678')`)[0];
+  if (!vi) { check('another team\'s check exists for the delete tests', false); return; }
+  let r = await staff('DELETE', `/api/vehicle-inspections/${vi.id}`);
+  check("another team cannot delete a vehicle check (403)", r.st === 403 && /ไม่ได้อยู่ในทีมของคุณ/.test(r.j?.error ?? ''), r);
+  check('… and the check is still there', sql(`SELECT count(*) n FROM vehicle_inspections WHERE id = ${q(vi.id)}`)[0].n === 1);
+
+  // a PPE sheet of EMP03 on that vehicle, saved by staff2
+  const had = sql(`SELECT count(*) n FROM ppe_inspections WHERE inspect_date = ${q(TODAY)} AND employee_id = 'EMP03'`)[0].n;
+  if (had) { check('PPE delete tests skipped (EMP03 already has PPE today in this database)', true); return; }
+  sql(`INSERT INTO ppe_inspections (id, inspect_date, employee_id, inspector_id, vehicle_id, vehicle_inspection_id, created_by, updated_by)
+       VALUES ('zt-ppe-del', ${q(TODAY)}, 'EMP03', 'EMP03', (SELECT id FROM vehicles WHERE plate = '80-5678'), ${q(vi.id)}, 'staff2', 'staff2')`);
+  try {
+    r = await staff('DELETE', '/api/ppe-inspections/zt-ppe-del');
+    check("another team cannot delete a PPE sheet (403)", r.st === 403 && /ไม่ได้อยู่ในทีมของคุณ/.test(r.j?.error ?? ''), r);
+    check('… and the PPE sheet is still there', sql(`SELECT count(*) n FROM ppe_inspections WHERE id = 'zt-ppe-del'`)[0].n === 1);
+    r = await other('DELETE', '/api/ppe-inspections/zt-ppe-del');
+    check('the team that saved the PPE sheet can delete it', r.st === 200, r);
+  } finally {
+    sql(`DELETE FROM ppe_inspection_results WHERE ppe_inspection_id = 'zt-ppe-del'; DELETE FROM ppe_inspections WHERE id = 'zt-ppe-del';`);
+  }
+}
 
 async function vehicleCheckTests(staff) {
   section('vehicle check rules (mileage, every item, one vehicle a day)');
@@ -1033,6 +1061,7 @@ async function main() {
   }
 
   await vehicleCheckTests(staff);
+  await deleteTeamTests(staffToken, newSession('staff2'));
   await photoTests(staffToken);
   await ppePhotoTests(staffToken);
   await storePhotoTests(admin, staffToken, newSession('staff2'));
