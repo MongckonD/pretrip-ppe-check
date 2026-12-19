@@ -25,8 +25,9 @@ run_worker_first = true
 # ผู้ใช้คนแรก (admin) สร้างจากหน้า "ตั้งค่าครั้งแรก" ตอนที่ยังไม่มีผู้ใช้ในระบบ
 
 # ล้างรูปที่อัปโหลดแล้วไม่ได้บันทึก (อายุเกิน 24 ชม.) ทุกวัน 03:00 เวลาไทย
+# LINE bot (worker/line-bot.ts): 09:30 สรุป Pre-Trip (แบบ /เช็ครถ) · 20:00 เวลาทำงาน (แบบ /เช็คงาน) — on live since 2026-12-19
 [triggers]
-crons = ["0 20 * * *"]
+crons = ["0 20 * * *", "30 2 * * *", "0 13 * * *"]
 
 [observability]
 enabled = true
@@ -65,4 +66,8 @@ FEATURE_PPE_FIRST = "1"
 FEATURE_STORE_SAFETY = "1"
 # โหมดพนักงาน: an admin linked to an employee may work on the staff page as staff: on since version 1.1.0
 FEATURE_STAFF_MODE = "1"
+# LINE bot: groups the bot answers and sends the 09:30 / 20:00 summaries to, comma separated.
+# Secrets LINE_CHANNEL_SECRET / LINE_CHANNEL_ACCESS_TOKEN are set with `npx wrangler secret put` (not in this file).
+# 2026-12-19: the bot moved from the test site to live, same LINE OA and group.
+LINE_GROUP_IDS = "Ca56fa93f0e838b312c495ec2c00c9031"
 
