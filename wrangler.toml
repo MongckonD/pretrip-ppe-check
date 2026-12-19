@@ -85,8 +85,9 @@ routes = [
 ]
 
 [env.staging.triggers]
-# 03:00 cleanup · 09:30 LINE Pre-Trip summary · 20:00 LINE work times (worker/line-bot.ts), Thai time
-crons = ["0 20 * * *", "30 2 * * *", "0 13 * * *"]
+# 03:00 cleanup only. The LINE bot moved to live on 2026-12-19 (no LINE secrets, group ids or LINE crons here any more);
+# to test the bot again here, use a separate LINE OA and add "30 2 * * *", "0 13 * * *" back.
+crons = ["0 20 * * *"]
 
 [[env.staging.d1_databases]]
 binding = "DB"
@@ -114,5 +115,4 @@ FEATURE_RETURN_MILEAGE = "1"
 FEATURE_PPE_FIRST = "1"
 FEATURE_STORE_SAFETY = "1"
 FEATURE_STAFF_MODE = "1"
-# LINE bot (worker/line-bot.ts): groups allowed to use the commands, comma separated (test group added 2026-12-14)
-LINE_GROUP_IDS = "Ca56fa93f0e838b312c495ec2c00c9031"
+# LINE bot: moved to live 2026-12-19 — no LINE_GROUP_IDS here
