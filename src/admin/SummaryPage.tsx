@@ -1,6 +1,6 @@
 /**
  * Admin report "สรุปผลการทำงาน" (/admin/summary): one table for any date range (day / month / custom),
- * laid out like a monitoring screen — filters on top, summary cards, then 1 row per vehicle per day:
+ * laid out like a monitoring screen — filters on top (one Helper box for Helper1 or Helper2, name or code), summary cards, then 1 row per vehicle per day:
  *   ลำดับ · วันที่ · ทะเบียนรถ · D-Man · Helper1 · Helper2 · ตรวจรถ · PPE · เริ่ม · จบ · เวลาทำงาน · สถานะ
  * A day still running has "จบงานแทน" (tap twice, switch returnMileage): the server ends it at the team's last saved time.
  * A row still waiting (รออนุมัติ) has "✓ อนุมัติ" (tap twice) in its สถานะ cell; ไม่อนุมัติ (needs a reason) stays on สถานะรถ.
@@ -41,17 +41,27 @@ const STATUS: Record<Status, { text: string; cls: string }> = {
 
 interface Row {
   id: string; date: string; time: string; plate: string; dman: string; h1: string; h2: string;
+  /** employee codes of Helper1 / Helper2 (the Helper filter also finds a code) */
+  h1code: string; h2code: string;
   fail: number; ppeOk: number; ppeTotal: number; start: string; end: string;
   minutes: number; started: boolean; running: boolean; status: Status; check: VehicleInspection; tripId: string | null;
 }
 
 interface Filters {
-  from: string; to: string; plate: string; dman: string; h1: string; h2: string;
+  /** helper = one box for Helper1 or Helper2, by name or employee code */
+  from: string; to: string; plate: string; dman: string; helper: string;
   check: '' | 'pass' | 'fail'; status: '' | Status;
 }
-const thisMonth = (): Filters => ({ from: monthStart(today()), to: today(), plate: '', dman: '', h1: '', h2: '', check: '', status: '' });
+const thisMonth = (): Filters => ({ from: monthStart(today()), to: today(), plate: '', dman: '', helper: '', check: '', status: '' });
 const NONE = '(ไม่มี)';
 const has = (cell: string, q: string) => !q || (q === NONE ? !cell : cell.toLowerCase().includes(q.trim().toLowerCase()));
+/** Helper box: the person may be Helper1 or Helper2; matches part of the name or the employee code. (ไม่มีผู้ช่วย) = no helper at all */
+const hasHelper = (r: Row, q: string) => {
+  if (!q) return true;
+  if (q === NONE) return !r.h1 && !r.h2;
+  const t = q.trim().toLowerCase();
+  return [r.h1, r.h1code, r.h2, r.h2code].some((x) => !!x && x.toLowerCase().includes(t));
+};
 
 /* ---------------- data ---------------- */
 
@@ -71,7 +81,7 @@ function useRangeData(from: string, to: string) {
 }
 
 function useRows(d: Data | null): Row[] {
-  const { nameOf } = useMaster();
+  const { nameOf, codeOf } = useMaster();
   return useMemo(() => {
     if (!d) return [];
     return d.veh.map((r) => {
@@ -82,6 +92,7 @@ function useRows(d: Data | null): Row[] {
       return {
         id: r.id, date: r.inspect_date, time: (r.inspect_time ?? '').slice(0, 5), plate: r.plate,
         dman: nameOf(r.dman_id), h1: r.helper1_id ? nameOf(r.helper1_id) : '', h2: r.helper2_id ? nameOf(r.helper2_id) : '',
+        h1code: codeOf(r.helper1_id), h2code: codeOf(r.helper2_id),
         fail: r.fail_count, ppeOk: crew.filter((id) => ppe.some((p) => p.employee_id === id && p.status === 'ครบ')).length, ppeTotal: crew.length,
         start: trip?.start_time ?? '', end: trip?.end_time ?? '',
         minutes, started: !!trip, running: !!trip && !trip.work_ended_at,
@@ -89,12 +100,12 @@ function useRows(d: Data | null): Row[] {
         check: r, tripId: trip?.id ?? null,
       };
     });
-  }, [d, nameOf]);
+  }, [d, nameOf, codeOf]);
 }
 
 /** apply the filters; newest first */
 function applyFilters(rows: Row[], f: Filters): Row[] {
-  return rows.filter((r) => has(r.plate, f.plate) && has(r.dman, f.dman) && has(r.h1, f.h1) && has(r.h2, f.h2)
+  return rows.filter((r) => has(r.plate, f.plate) && has(r.dman, f.dman) && hasHelper(r, f.helper)
     && (!f.check || (f.check === 'fail' ? r.fail > 0 : r.fail === 0))
     && (!f.status || r.status === f.status)).sort((a, b) => b.date.localeCompare(a.date) || b.time.localeCompare(a.time) || a.plate.localeCompare(b.plate, 'th'));
 }
@@ -128,7 +139,7 @@ export function SummaryPage() {
   const { vehicles, employees } = useMaster();
   const plateOpts = useMemo(() => [...vehicles].sort((a, b) => a.plate.localeCompare(b.plate, 'th')).map((v) => ({ value: v.plate })), [vehicles]);
   const peopleOpts = useMemo(() => employees.filter((e) => e.name && !e.hidden).map((e) => ({ value: e.name, label: e.code ? `${e.name} (${e.code})` : e.name })), [employees]);
-  const box = (k: 'plate' | 'dman' | 'h1' | 'h2', label: string, withNone: boolean) => (
+  const box = (k: 'plate' | 'dman' | 'helper', label: string, withNone: boolean) => (
     <div className="rp-field">
       <span className="ro-label">{label}</span>
       <ComboText value={draft[k]} onChange={(v) => set(k, v)} blank="— ทั้งหมด —" ariaLabel={`ค้นหา ${label}`} onEnter={() => search()}
@@ -151,8 +162,7 @@ export function SummaryPage() {
           </label>
           {box('plate', 'ทะเบียนรถ', false)}
           {box('dman', 'D-Man', false)}
-          {box('h1', 'Helper1', true)}
-          {box('h2', 'Helper2', true)}
+          {box('helper', 'Helper (ชื่อหรือรหัส)', true)}
           <label className="rp-field">
             <span className="ro-label">ผลการตรวจ</span>
             <select aria-label="ผลการตรวจ" value={draft.check} onChange={(e) => set('check', e.target.value as Filters['check'])}>
