@@ -9,6 +9,7 @@
  *   /เช็คงาน (/งาน)   the work day of every vehicle: ออกจากสาขา, ร้านแรก, ร้านสุดท้าย, ถึงสาขา, ส่งเงิน, ปิดงาน
  *   /exe [ทะเบียน]   execution in the stores: every vehicle (table) or one vehicle (a card per store)
  *   /ไอดีกลุ่ม        answers in any group: the id to put in LINE_GROUP_IDS
+ * No pushes on Sundays (day off); commands still answer.
  * Replies to a command are free; the 09:30 and 20:00 pushes use the LINE OA message quota.
  * Off (404) until LINE_CHANNEL_SECRET and LINE_CHANNEL_ACCESS_TOKEN are set (wrangler secret put … --env staging).
  * Reads only: nothing here writes to D1.
@@ -670,8 +671,11 @@ export async function lineWebhook(req: Request, env: Env, exec: ExecutionContext
 }
 
 /** cron 09:30 Thai time: the day's Pre-Trip summary to every group in LINE_GROUP_IDS */
+/** Sunday (Thai date) is a day off: no 09:30 / 20:00 pushes (user, 2026-12-21). Commands still answer on Sundays. */
+export const dayOff = (isoDate: string) => new Date(`${isoDate}T00:00:00Z`).getUTCDay() === 0;
+
 export async function linePushSummary(env: Env) {
-  if (!lineOn(env)) return 0;
+  if (!lineOn(env) || dayOff(todayTH())) return 0;
   const to = (env.LINE_GROUP_IDS ?? '').split(',').map((s) => s.trim()).filter(Boolean);
   if (!to.length) return 0;
   const messages = summaryMessage(await loadDay(env, todayTH()), nowHM());
@@ -682,7 +686,7 @@ export async function linePushSummary(env: Env) {
 
 /** cron 20:00 Thai time: the day's work times (as /เช็คงาน) to every group in LINE_GROUP_IDS */
 export async function linePushWork(env: Env) {
-  if (!lineOn(env)) return 0;
+  if (!lineOn(env) || dayOff(todayTH())) return 0;
   const to = (env.LINE_GROUP_IDS ?? '').split(',').map((s) => s.trim()).filter(Boolean);
   if (!to.length) return 0;
   const messages = workMessage(env, await loadWork(env, todayTH()), nowHM());
