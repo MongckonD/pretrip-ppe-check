@@ -7,6 +7,7 @@
  *   /เช็ครถ          today's summary (counts + every vehicle, problems first)
  *   /รถ <ทะเบียน>     one vehicle: ตรวจรถ / PPE / ใบขับขี่ (text only, no photos)
  *   /เช็คงาน (/งาน)   the work day of every vehicle: ออกจากสาขา, ร้านแรก, ร้านสุดท้าย, ถึงสาขา, ส่งเงิน, ปิดงาน
+ *   /exe [ทะเบียน]   execution in the stores: every vehicle (table) or one vehicle (a card per store)
  *   /ไอดีกลุ่ม        answers in any group: the id to put in LINE_GROUP_IDS
  * Replies to a command are free; the 09:30 and 20:00 pushes use the LINE OA message quota.
  * Off (404) until LINE_CHANNEL_SECRET and LINE_CHANNEL_ACCESS_TOKEN are set (wrangler secret put … --env staging).
@@ -173,28 +174,14 @@ const txt = (text: string, o: Flex = {}): Flex => ({ type: 'text', text: text ||
 const box = (layout: 'vertical' | 'horizontal' | 'baseline', contents: Flex[], o: Flex = {}): Flex => ({ type: 'box', layout, contents, ...o });
 const sep = (): Flex => ({ type: 'separator', margin: 'lg', color: C.line });
 
-/** short reasons under a vehicle in the summary list */
-function reasons(t: Truck): string {
-  const out: string[] = [];
-  if (t.rejected) out.push(t.rejectReason ? `ตีกลับ: ${t.rejectReason}` : 'ตีกลับ');
-  for (const d of t.defects) out.push(`ข้อ ${d.no} ${d.name}${d.note ? ` (${d.note})` : ''}`);
-  for (const l of t.ppe.lines) out.push(`PPE: ${l.text}`);
-  if (t.lic.mark === 'bad') out.push(`ใบขับขี่ D-Man ${t.lic.lines[0]?.text ?? 'หมดอายุ'}`);
-  else if (t.lic.mark === 'none') out.push('D-Man ยังไม่ได้ส่งใบขับขี่');
-  else if (t.lic.lines[0]?.mark === 'wait') out.push(`ใบขับขี่ D-Man ${t.lic.lines[0].text}`);
-  if (t.car.mark === 'wait') out.push(`ตรวจรถ${t.car.status.replace('ตรวจแล้ว', 'ได้')}`);
-  return out.join('\n');
-}
-
-const WORD: Record<Truck['kind'], string> = { pass: 'ผ่าน', fail: 'ไม่ผ่าน', reject: 'ตีกลับ', part: 'ตรวจไม่ครบ' };
-const KIND_COLOR: Record<Truck['kind'], string> = { pass: C.green, fail: C.red, reject: C.dark, part: C.amber };
 /**
  * A LINE bubble may be at most 30 KB (Thai letters are 3 bytes each) and one reply / push carries at most 5 messages.
  * The rows are spread over as many boxes as they need ("หน้า 1/2" in the title); past 5 boxes the rest are counted.
  */
 const BUBBLE_BYTES = 27_000, MAX_BUBBLES = 5;
 const bytes = (x: unknown) => new TextEncoder().encode(JSON.stringify(x)).length;
-function pages(alt: string, header: (page: string) => Flex, footer: Flex, top: Flex[], rows: Flex[], repeat: Flex[] = [], pad = '16px'): Flex[] {
+function pages(alt: string, header: (page: string) => Flex, footer: Flex, top: Flex[], rows: Flex[], repeat: Flex[] = [], pad = '16px',
+  more = (n: number) => `และอีก ${n} คัน พิมพ์ /รถ ตามด้วยทะเบียนเพื่อดู`): Flex[] {
   const base = bytes(header(' · หน้า 5/5')) + bytes(footer) + bytes(repeat) + 300;
   const out: Flex[][] = [[...top]];
   let size = base + bytes(top), left = 0;
@@ -208,7 +195,7 @@ function pages(alt: string, header: (page: string) => Flex, footer: Flex, top: F
     out[out.length - 1].push(rows[i]);
     size += n;
   }
-  if (left) out[out.length - 1].push(txt(`และอีก ${left} คัน พิมพ์ /รถ ตามด้วยทะเบียนเพื่อดู`, { size: 'xs', color: C.faint, margin: 'lg', offsetStart: pad === '0px' ? '12px' : undefined }));
+  if (left) out[out.length - 1].push(txt(more(left), { size: 'xs', color: C.faint, margin: 'lg', offsetStart: pad === '0px' ? '12px' : undefined }));
   if (repeat.length) for (const page of out) page.splice(page === out[0] ? top.length : 0, 0, ...repeat);
   return out.map((body, i) => ({
     type: 'flex', altText: alt,
@@ -221,50 +208,65 @@ function pages(alt: string, header: (page: string) => Flex, footer: Flex, top: F
   }));
 }
 
+/**
+ * /เช็ครถ and the 09:30 push: one table (user's layout 2026-12-21), a row per vehicle.
+ *   ตรวจรถ = the D-Man's vehicle check (ผ่าน / ไม่ผ่าน / ไม่ครบ), PPE = the crew's PPE checks (ผ่าน / ไม่ผ่าน / ยังไม่ครบ),
+ *   ผล = the admin's decision only: อนุมัติ → ผ่าน, ไม่อนุมัติ → ไม่ผ่าน, not decided yet → ยังไม่อนุมัติ; no check sent → ยังไม่ส่ง.
+ * Order: ยังไม่ส่ง, ไม่ผ่าน, ยังไม่อนุมัติ, ผ่าน; each by plate.
+ */
+type Verdict = 'pass' | 'fail' | 'wait';
+const verdict = (t: Truck): Verdict => (t.approved ? 'pass' : t.rejected ? 'fail' : 'wait');
 function summaryMessage(d: Day, when: string): Flex[] {
-  const n = (k: Truck['kind']) => d.trucks.filter((t) => t.kind === k).length;
-  const pass = n('pass'), fail = n('fail'), reject = n('reject'), part = n('part');
-  const waitingApproval = d.trucks.filter((t) => !t.approved && !t.rejected).length;
+  const byPlate = (a: { plate: string }, b: { plate: string }) => a.plate.localeCompare(b.plate, 'th');
+  const of = (v: Verdict) => d.trucks.filter((t) => verdict(t) === v).sort(byPlate);
+  const pass = of('pass'), fail = of('fail'), wait = of('wait'), unsent = d.notChecked;
+
   const stat = (num: number, label: string, color: string): Flex => box('vertical', [
     txt(String(num), { size: 'xxl', weight: 'bold', color, align: 'center', wrap: false }),
     txt(label, { size: 'xs', color: C.soft, align: 'center' }),
   ], { flex: 1 });
-  // every vehicle: problems first (ตีกลับ, ไม่ผ่าน, ตรวจไม่ครบ), then ผ่าน, then not checked
-  const order: Record<Truck['kind'], number> = { reject: 0, fail: 1, part: 2, pass: 3 };
-  const trucks = [...d.trucks].sort((a, b) => order[a.kind] - order[b.kind] || a.plate.localeCompare(b.plate, 'th'));
-  const problems = trucks.filter((t) => t.kind !== 'pass').length;
-  const body: Flex[] = [
-    box('horizontal', [stat(pass, 'ผ่าน', C.green), stat(fail, 'ไม่ผ่าน', C.red), stat(reject, 'ตีกลับ', C.dark), stat(d.notChecked.length, 'ยังไม่ตรวจ', C.grey)], { spacing: 'sm' }),
-  ];
-  const notes: string[] = [];
-  if (part) notes.push(`ตรวจยังไม่ครบ ${part} คัน`);
-  if (waitingApproval) notes.push(`รอแอดมินอนุมัติ ${waitingApproval} คัน`);
-  if (notes.length) body.push(txt(notes.join(' · '), { size: 'xs', color: C.amber, align: 'center', margin: 'md' }));
-  const all = trucks.length + d.notChecked.length;
-  if (all) body.push(sep(), txt(`รถทุกคัน (${all} คัน)`, { weight: 'bold', size: 'md', margin: 'lg' }));
-  const pill = (word: string, color: string): Flex => box('vertical', [txt(word, { size: 'xs', weight: 'bold', color: '#ffffff', align: 'center', wrap: false })],
-    { backgroundColor: color, cornerRadius: '12px', paddingTop: '2px', paddingBottom: '2px', paddingStart: '10px', paddingEnd: '10px', flex: 0 });
+  const top: Flex[] = [box('horizontal', [stat(pass.length, 'ผ่าน', C.green), stat(fail.length, 'ไม่ผ่าน', C.red),
+    stat(wait.length, 'ยังไม่อนุมัติ', C.amber), stat(unsent.length, 'ยังไม่ส่ง', C.grey)], { paddingAll: '12px' })];
+  // vehicles to chase before they leave: not sent, not passed by the admin, not decided yet
+  const chase: string[] = [];
+  if (unsent.length) chase.push(`ยังไม่ส่ง: ${unsent.join(', ')}`);
+  if (fail.length) chase.push(`ไม่ผ่าน: ${fail.map((t) => t.plate).join(', ')}`);
+  if (wait.length) chase.push(`ยังไม่อนุมัติ: ${wait.map((t) => t.plate).join(', ')}`);
+  if (chase.length) top.push(box('vertical', [box('vertical', [
+    txt(`ต้องตามก่อนออกรถ ${unsent.length + fail.length + wait.length} คัน`, { size: 'xs', weight: 'bold', color: C.dark }),
+    txt(chase.join(' · '), { size: 'xs', color: C.red, margin: 'xs' }),
+  ], { backgroundColor: '#fdf2f2', cornerRadius: '10px', paddingAll: '10px' })], { paddingStart: '12px', paddingEnd: '12px', paddingBottom: '12px' }));
+
+  // only the keys LINE needs, so a whole branch fits in one box
+  const t = (text: string, o: Flex = {}): Flex => ({ type: 'text', text, size: 'xs', align: 'center', ...o });
+  const cell = (flex: number, contents: Flex[]): Flex => ({ type: 'box', layout: 'vertical', flex, justifyContent: 'center', contents });
+  const row = (contents: Flex[], bg?: string): Flex => ({ type: 'box', layout: 'horizontal', spacing: 'xs', paddingAll: '8px', contents, ...(bg ? { backgroundColor: bg } : {}) });
+  const pill = (text: string, color: string, bg: string): Flex => ({ type: 'box', layout: 'vertical', backgroundColor: bg, cornerRadius: '10px', paddingTop: '3px', paddingBottom: '3px', contents: [t(text, { size: 'xxs', color, weight: 'bold' })] });
+  const head = row([
+    cell(4, [t('รถ', { weight: 'bold', color: '#1e3a5f', align: 'start' })]),
+    cell(3, [t('ตรวจรถ', { weight: 'bold', color: '#1e3a5f' })]),
+    cell(3, [t('PPE', { weight: 'bold', color: '#1e3a5f' })]),
+    cell(4, [t('ผล', { weight: 'bold', color: '#1e3a5f' })]),
+  ], '#e7ecf3');
+  const word = (m: Mark, wait: string): Flex => m === 'ok' ? t('ผ่าน') : m === 'bad' ? t('ไม่ผ่าน', { color: C.red }) : t(wait, { color: C.amber });
+  const RESULT: Record<Verdict, Flex> = {
+    pass: pill('ผ่าน', C.green, '#dcfce7'), fail: pill('ไม่ผ่าน', C.red, '#fee2e2'), wait: pill('ยังไม่อนุมัติ', C.amber, '#fef3c7'),
+  };
   const rows: Flex[] = [];
-  for (const t of trucks) {
-    const approval = t.approved ? 'อนุมัติแล้ว' : t.rejected ? 'ตีกลับ' : 'รออนุมัติ';
-    const why = reasons(t);
-    rows.push(box('vertical', [
-      box('horizontal', [txt(t.plate, { weight: 'bold', size: 'md', wrap: false, flex: 1 }), pill(WORD[t.kind], KIND_COLOR[t.kind])], { alignItems: 'center' }),
-      txt(`D-Man ${t.dman}${t.time ? ` · ตรวจ ${t.time} น.` : ''} · ${approval}`, { size: 'xxs', color: C.faint, margin: 'xs' }),
-      ...(why ? [txt(why, { size: 'xs', color: t.kind === 'pass' ? C.amber : KIND_COLOR[t.kind], margin: 'xs' })] : []),
-    ], { margin: 'lg' }));
-  }
-  for (const p of d.notChecked) {
-    rows.push(box('horizontal', [txt(p, { weight: 'bold', size: 'md', wrap: false, flex: 1, color: C.soft }), pill('ยังไม่ตรวจ', C.grey)], { alignItems: 'center', margin: 'lg' }));
-  }
-  if (!d.trucks.length && !d.notChecked.length) body.push(txt('วันนี้ยังไม่มีข้อมูล', { color: C.faint, margin: 'lg', align: 'center' }));
-  const alt = `สรุป Pre-Trip ${thDate(d.date)}: ผ่าน ${pass} · ไม่ผ่าน ${fail} · ตีกลับ ${reject} · ยังไม่ตรวจ ${d.notChecked.length}`;
+  const line = (plate: string, car: Flex, ppe: Flex, res: Flex) => rows.push(row([
+    cell(4, [t(plate, { size: 'sm', weight: 'bold', align: 'start' })]), cell(3, [car]), cell(3, [ppe]), cell(4, [res]),
+  ], rows.length % 2 ? '#fafafa' : undefined));
+  for (const p of unsent) line(p, t('–', { color: C.grey }), t('–', { color: C.grey }), pill('ยังไม่ส่ง', C.soft, '#f5f5f4'));
+  for (const x of [...fail, ...wait, ...pass]) line(x.plate, word(x.car.mark, 'ไม่ครบ'), word(x.ppe.mark, 'ยังไม่ครบ'), RESULT[verdict(x)]);
+  if (!rows.length) top.push(txt('วันนี้ยังไม่มีข้อมูล', { color: C.faint, margin: 'lg', align: 'center' }));
+
+  const alt = `สรุป Pre-Trip ${thDate(d.date)}: ผ่าน ${pass.length} · ไม่ผ่าน ${fail.length} · ยังไม่อนุมัติ ${wait.length} · ยังไม่ส่ง ${unsent.length}`;
   return pages(alt, (page) => box('vertical', [
     txt(`สรุป Pre-Trip${page}`, { weight: 'bold', size: 'lg', color: '#ffffff' }),
     txt(when ? `${thDate(d.date)} · ข้อมูล ณ ${when} น.` : thDate(d.date), { size: 'xs', color: '#ffffffcc' }),
-  ], { backgroundColor: problems ? C.red : C.green, paddingAll: '16px' }),
-  box('vertical', [txt('พิมพ์ /รถ ตามด้วยทะเบียน เพื่อดูรายละเอียดของคันนั้น', { size: 'xxs', color: C.faint })], { paddingAll: '12px' }),
-  body, rows);
+  ], { backgroundColor: C.green, paddingAll: '16px' }),
+  box('vertical', [txt('ตรวจรถ / PPE = ผลที่ทีมตรวจ · ผล = หัวหน้าอนุมัติหรือไม่ · พิมพ์ /รถ ตามด้วยทะเบียนเพื่อดูรายละเอียด', { size: 'xxs', color: C.faint })], { paddingAll: '12px' }),
+  top, rows, rows.length ? [head] : [], '0px');
 }
 
 function truckMessage(d: Day, t: Truck): Flex {
@@ -408,6 +410,161 @@ function workMessage(env: Env, d: WorkDay, when: string): Flex[] {
     top, rows, rows.length ? [head] : [], '0px');
 }
 
+/* ---------------- /exe: execution in the stores ---------------- */
+
+/**
+ * /exe = every vehicle's stores (user's layout 2026-12-21, without the per-store chips, the "ร้านที่ข้อมูลไม่ครบ" box
+ * and the per-vehicle pill); /exe <ทะเบียน> = one vehicle, a card per store.
+ * Data = บันทึกเวลาร้านค้า (store_photos): arrival = store-front photo time, check-in / check-out = the store timer,
+ * ลัง = cases, กรวย = store_safety_photos (only when FEATURE_STORE_SAFETY is on), ตู้เย็น / แร็ค = store_equipment_photos
+ * before + after. Cancelled stores are left out. There is no "store has no fridge" flag, so no fridge photo = "ไม่มีรูป" (grey).
+ * A store is ไม่ครบ when: not checked in / still timing / no cases / no cone photo / only one of before-after.
+ */
+type Check = 'ok' | 'bad' | 'none';
+interface ExeStore {
+  no: number; type: string; arrive: string; inAt: string | null; outAt: string | null; minutes: number | null; cases: number | null;
+  safety: number | null; fridge: number; rackN: number; fridgeMiss: string; rackMiss: string; bad: boolean;
+}
+interface ExeTruck { plate: string; plateKey: string; dman: string; stores: ExeStore[] }
+interface ExeDay { date: string; trucks: ExeTruck[] }
+const STORE_TYPE: Record<string, string> = { wholesale: 'ค้าส่ง', general: 'เบ็ดเตล็ด', restaurant: 'ร้านอาหาร', hotel: 'โรงแรม' };
+const hm = (min: number) => `${Math.floor(min / 60)}:${String(Math.round(min % 60)).padStart(2, '0')}`;
+
+async function loadExe(env: Env, date: string): Promise<ExeDay> {
+  const day = `(SELECT id FROM store_photos WHERE photo_date = ?1 AND cancelled_at IS NULL)`;
+  const [stores, equip, safety, crew] = await env.DB.batch([
+    env.DB.prepare(
+      `SELECT sp.id, sp.vehicle_id AS v, vh.plate, sp.taken_at AS a, sp.started_at AS s, sp.ended_at AS e, sp.store_type AS ty, sp.cases AS c
+       FROM store_photos sp JOIN vehicles vh ON vh.id = sp.vehicle_id
+       WHERE sp.photo_date = ?1 AND sp.cancelled_at IS NULL ORDER BY sp.vehicle_id, sp.taken_at`,
+    ).bind(date),
+    env.DB.prepare(`SELECT store_photo_id AS i, slot FROM store_equipment_photos WHERE store_photo_id IN ${day}`).bind(date),
+    env.DB.prepare(`SELECT store_photo_id AS i, count(*) AS n FROM store_safety_photos WHERE store_photo_id IN ${day} GROUP BY store_photo_id`).bind(date),
+    env.DB.prepare(
+      `SELECT t.vehicle_id AS v, coalesce(nullif(e.name, ''), t.dman_id) AS dman
+       FROM trip_activities t LEFT JOIN employees e ON e.id = t.dman_id WHERE t.activity_date = ?1`,
+    ).bind(date),
+  ]);
+  const slots = new Map<string, Set<string>>();
+  for (const x of equip.results as { i: string; slot: string }[]) (slots.get(x.i) ?? slots.set(x.i, new Set()).get(x.i)!).add(x.slot);
+  const cones = new Map((safety.results as { i: string; n: number }[]).map((x) => [x.i, x.n]));
+  const dmanOf = new Map((crew.results as { v: string; dman: string }[]).map((x) => [x.v, x.dman]));
+  const safetyOn = env.FEATURE_STORE_SAFETY === '1';
+  const pair = (got: Set<string> | undefined, what: string) => {
+    const b = !!got?.has(`${what}_before`), a = !!got?.has(`${what}_after`);
+    return { n: +b + +a, miss: b && !a ? 'ขาดรูปหลัง' : a && !b ? 'ขาดรูปก่อน' : '' };
+  };
+  const byV = new Map<string, ExeTruck>();
+  for (const r of stores.results as { id: string; v: string; plate: string; a: string; s: string | null; e: string | null; ty: string | null; c: number | null }[]) {
+    const t = byV.get(r.v) ?? byV.set(r.v, { plate: r.plate, plateKey: keyOf(r.plate), dman: dmanOf.get(r.v) ?? '', stores: [] }).get(r.v)!;
+    const f = pair(slots.get(r.id), 'fridge'), k = pair(slots.get(r.id), 'rack');
+    const minutes = r.s && r.e ? (Date.parse(r.e) - Date.parse(r.s)) / 60_000 : null;
+    const safetyN = safetyOn ? cones.get(r.id) ?? 0 : null;
+    t.stores.push({
+      no: t.stores.length + 1, type: r.ty ? STORE_TYPE[r.ty] ?? r.ty : '', arrive: thHM(r.a) ?? '', inAt: thHM(r.s), outAt: thHM(r.e), minutes, cases: r.c,
+      safety: safetyN, fridge: f.n, rackN: k.n, fridgeMiss: f.miss, rackMiss: k.miss,
+      bad: !r.s || !r.e || r.c === null || safetyN === 0 || !!f.miss || !!k.miss,
+    });
+  }
+  return { date, trucks: [...byV.values()].sort((a, b) => a.plate.localeCompare(b.plate, 'th')) };
+}
+
+const EXE = '#a5520f';
+const perCase = (s: ExeStore) => (s.minutes !== null && s.cases ? s.minutes / s.cases : null);
+function exeStats(stores: ExeStore[]) {
+  const timed = stores.filter((s) => perCase(s) !== null);
+  const min = timed.reduce((n, s) => n + s.minutes!, 0), cases = timed.reduce((n, s) => n + s.cases!, 0);
+  return { all: stores.length, bad: stores.filter((s) => s.bad).length, avg: cases ? min / cases : null, inStore: stores.reduce((n, s) => n + (s.minutes ?? 0), 0) };
+}
+const exeHeader = (title: string, sub: string) => (page: string) => box('vertical', [
+  txt(`${title}${page}`, { weight: 'bold', size: 'lg', color: '#ffffff' }),
+  txt(sub, { size: 'xs', color: '#ffffffcc' }),
+], { backgroundColor: EXE, paddingAll: '16px' });
+const exeFoot = box('vertical', [txt('ข้อมูลจากหน้าบันทึกเวลาร้านค้า · ไม่นับร้านที่ยกเลิก · นาที/ลัง = เวลาในร้าน ÷ ลัง · พิมพ์ /exe ตามด้วยทะเบียนเพื่อดูทีละร้าน', { size: 'xxs', color: C.faint })], { paddingAll: '12px' });
+const statBox = (num: string, label: string, color: string): Flex => box('vertical', [
+  txt(num, { size: 'xxl', weight: 'bold', color, align: 'center', wrap: false }),
+  txt(label, { size: 'xs', color: C.soft, align: 'center' }),
+], { flex: 1 });
+
+function exeMessage(d: ExeDay, when: string): Flex[] {
+  const all = d.trucks.flatMap((t) => t.stores);
+  const st = exeStats(all);
+  const top: Flex[] = [box('horizontal', [
+    statBox(String(st.all), 'ร้านที่บันทึก', C.ink), statBox(String(st.all - st.bad), 'ครบทุกข้อ', C.green),
+    statBox(String(st.bad), 'ไม่ครบ', C.amber), statBox(st.avg === null ? '–' : st.avg.toFixed(1), 'นาที/ลัง เฉลี่ย', '#1e3a5f'),
+  ], { paddingAll: '12px' })];
+  const t = (text: string, o: Flex = {}): Flex => ({ type: 'text', text, size: 'xs', align: 'center', ...o });
+  const cell = (flex: number, contents: Flex[]): Flex => ({ type: 'box', layout: 'vertical', flex, justifyContent: 'center', contents });
+  const row = (contents: Flex[], o: Flex = {}): Flex => ({ type: 'box', layout: 'horizontal', spacing: 'xs', paddingStart: '10px', paddingEnd: '10px', paddingTop: '4px', paddingBottom: '4px', contents, ...o });
+  const W = [5, 3, 3, 2, 3];
+  const head = row([
+    cell(W[0], [t('ร้าน', { weight: 'bold', color: EXE, align: 'start' })]), cell(W[1], [t('ถึงร้าน', { weight: 'bold', color: EXE })]),
+    cell(W[2], [t('ในร้าน', { weight: 'bold', color: EXE })]), cell(W[3], [t('ลัง', { weight: 'bold', color: EXE })]),
+    cell(W[4], [t('นาที/ลัง', { weight: 'bold', color: EXE })]),
+  ], { backgroundColor: '#fdf1e6', paddingTop: '8px', paddingBottom: '8px' });
+  const rows: Flex[] = d.trucks.map((tr) => ({
+    type: 'box', layout: 'vertical', paddingTop: '8px', paddingBottom: '8px', borderWidth: '1px', borderColor: '#ffffff',
+    contents: [
+      { type: 'box', layout: 'vertical', paddingStart: '10px', contents: [t(tr.plate, { size: 'sm', weight: 'bold', align: 'start' })] },
+      ...tr.stores.map((s) => {
+        const pc = perCase(s);
+        return row([
+          cell(W[0], [t(`ร้านที่ ${s.no}${s.type ? ` · ${s.type}` : ''}`, { size: 'xxs', color: C.soft, align: 'start' })]),
+          cell(W[1], [t(s.arrive)]),
+          cell(W[2], [s.minutes !== null ? t(hm(s.minutes)) : t(s.inAt ? 'กำลังจับ' : 'ยังไม่เข้า', { color: C.red, weight: 'bold', size: 'xxs' })]),
+          cell(W[3], [s.cases !== null ? t(String(s.cases)) : t('ไม่ใส่', { color: C.red, weight: 'bold', size: 'xxs' })]),
+          cell(W[4], [t(pc === null ? '–' : pc.toFixed(1), pc === null ? { color: C.grey } : {})]),
+        ]);
+      }),
+      { type: 'separator', margin: 'md', color: C.line },
+    ],
+  }));
+  if (!rows.length) top.push(txt('วันนี้ยังไม่มีร้านค้าที่บันทึก', { color: C.faint, margin: 'lg', align: 'center' }));
+  const alt = `Execution ในร้าน ${thDate(d.date)}: ${st.all} ร้าน · ครบ ${st.all - st.bad} · ไม่ครบ ${st.bad}`;
+  return pages(alt, exeHeader('สรุป Execution ในร้าน', when ? `${thDate(d.date)} · ข้อมูล ณ ${when} น.` : thDate(d.date)), exeFoot, top, rows, rows.length ? [head] : [], '0px',
+    (k) => `และอีก ${k} คัน พิมพ์ /exe ตามด้วยทะเบียนเพื่อดู`);
+}
+
+function exeTruckMessage(d: ExeDay, tr: ExeTruck, when: string): Flex[] {
+  const st = exeStats(tr.stores);
+  const top: Flex[] = [box('horizontal', [
+    statBox(String(st.all), 'ร้านที่บันทึก', C.ink), statBox(hm(st.inStore), 'เวลาในร้านรวม', '#1e3a5f'), statBox(String(st.bad), 'ร้านไม่ครบ', st.bad ? C.amber : C.green),
+  ], { paddingBottom: '4px' })];
+  const icon = (c: Check): Flex => box('vertical', [txt(c === 'ok' ? '✓' : c === 'bad' ? '!' : '–', { size: 'xxs', weight: 'bold', color: '#ffffff', align: 'center', wrap: false })],
+    { width: '18px', height: '18px', cornerRadius: '9px', backgroundColor: c === 'ok' ? C.green : c === 'bad' ? C.red : C.grey, justifyContent: 'center', flex: 0 });
+  const item = (c: Check, label: string, value: string): Flex => box('horizontal', [
+    icon(c), txt(label, { size: 'xs', flex: 5, margin: 'md' }),
+    txt(value, { size: 'xs', weight: 'bold', align: 'end', flex: 3, color: c === 'bad' ? C.red : c === 'none' ? C.soft : C.ink }),
+  ], { alignItems: 'center', paddingTop: '7px', paddingBottom: '7px', borderWidth: '0px' });
+  const n = tr.stores.length;
+  const cards: Flex[] = tr.stores.map((s) => {
+    const pc = perCase(s);
+    const pairRow = (label: string, got: number, miss: string) => item(miss ? 'bad' : got === 2 ? 'ok' : 'none', label, miss || (got === 2 ? 'ครบ' : 'ไม่มีรูป'));
+    const lines: Flex[] = [
+      s.minutes !== null ? item('ok', `เช็คอิน ${s.inAt} · เช็คเอาท์ ${s.outAt}`, hm(s.minutes))
+        : s.inAt ? item('bad', `เช็คอิน ${s.inAt} · ยังไม่เช็คเอาท์`, 'กำลังจับ') : item('bad', 'ยังไม่เช็คอิน', 'ยังไม่เข้า'),
+      item(s.cases !== null ? 'ok' : 'bad', 'ยอดลัง', s.cases !== null ? `${s.cases} ลัง` : 'ไม่ใส่'),
+      item(pc !== null ? 'ok' : 'none', 'นาทีต่อลัง', pc !== null ? pc.toFixed(1) : 'คำนวณไม่ได้'),
+      ...(s.safety !== null ? [item(s.safety ? 'ok' : 'bad', 'วางกรวย หนุนล้อ', s.safety ? `${s.safety} รูป` : 'ไม่มีรูป')] : []),
+      pairRow('ตู้เย็น รูปก่อน / หลัง', s.fridge, s.fridgeMiss),
+      pairRow('แร็ค รูปก่อน / หลัง', s.rackN, s.rackMiss),
+    ];
+    const tag = s.no === 1 ? ' · ร้านแรก' : s.no === n ? ' · ร้านสุดท้าย' : '';
+    const pill = box('vertical', [txt(s.bad ? 'ไม่ครบ' : 'ครบ', { size: 'xxs', weight: 'bold', color: s.bad ? C.amber : C.green, align: 'center', wrap: false })],
+      { backgroundColor: s.bad ? '#fef3c7' : '#dcfce7', cornerRadius: '10px', paddingTop: '3px', paddingBottom: '3px', paddingStart: '10px', paddingEnd: '10px', flex: 0 });
+    return box('vertical', [
+      box('horizontal', [box('vertical', [
+        txt(`ร้านที่ ${s.no}${tag}`, { weight: 'bold', size: 'md' }),
+        txt(`ถึงร้าน ${s.arrive} น.${s.type ? ` · ${s.type}` : ''}`, { size: 'xxs', color: C.soft }),
+      ], { flex: 1 }), pill], { alignItems: 'center', backgroundColor: '#fdf6ee', paddingAll: '12px' }),
+      box('vertical', lines, { paddingStart: '12px', paddingEnd: '12px', paddingBottom: '6px' }),
+    ], { borderWidth: '1px', borderColor: '#f3d9bd', cornerRadius: '10px', margin: 'lg' });
+  });
+  const sub = [thDate(d.date), tr.dman ? `D-Man ${shortName(tr.dman)}` : '', when ? `ข้อมูล ณ ${when} น.` : ''].filter(Boolean).join(' · ');
+  return pages(`Execution ${tr.plate} ${thDate(d.date)}: ${st.all} ร้าน · ไม่ครบ ${st.bad}`, exeHeader(`Execution · ${tr.plate}`, sub), exeFoot, top, cards, [], '16px',
+    (k) => `และอีก ${k} ร้าน ดูได้ที่หน้าข้อมูลเวลาร้านค้าของแอดมิน`);
+}
+
 /* ---------------- talking to LINE ---------------- */
 
 async function send(env: Env, path: 'reply' | 'push', body: Flex) {
@@ -420,7 +577,7 @@ async function send(env: Env, path: 'reply' | 'push', body: Flex) {
   return r.ok;
 }
 const textMsg = (text: string): Flex => ({ type: 'text', text });
-const HELP = 'คำสั่งที่ใช้ได้\n/เช็ครถ  สรุปผลตรวจวันนี้\n/เช็คงาน  เวลาทำงานของรถทุกคันวันนี้\n/รถ ทะเบียน  ดูรถคันเดียว เช่น /รถ 82-8087\nดูวันอื่นได้ ใส่วันต่อท้าย เช่น /เช็ครถ เมื่อวาน หรือ /รถ 8087 11/12';
+const HELP = 'คำสั่งที่ใช้ได้\n/เช็ครถ  สรุปผลตรวจวันนี้\n/เช็คงาน  เวลาทำงานของรถทุกคันวันนี้\n/รถ ทะเบียน  ดูรถคันเดียว เช่น /รถ 82-8087\n/exe  การทำงานในร้านของรถทุกคัน\n/exe ทะเบียน  ดูทีละร้าน เช่น /exe 82-8087\nดูวันอื่นได้ ใส่วันต่อท้าย เช่น /exe ผก 9959 15/12 หรือ /งาน 15/12';
 
 /** optional day at the end of a command: "เมื่อวาน" or day/month (this year); anything else = not a date */
 function dayArg(words: string[]): { date: string; rest: string[] } {
@@ -448,6 +605,18 @@ async function answer(env: Env, source: string, text: string): Promise<Flex[] | 
   const isToday = date === todayTH();
   if (cmd === '/เช็ครถ' && !rest.length) return summaryMessage(await loadDay(env, date), isToday ? nowHM() : '');
   if ((cmd === '/เช็คงาน' || cmd === '/งาน') && !rest.length) return workMessage(env, await loadWork(env, date), isToday ? nowHM() : '');
+  // /exe = every vehicle's stores, /exe <ทะเบียน> (or /exe82-8087) = one vehicle
+  const exe = /^\/exe/i.test(cmd) ? [cmd.slice(4), ...rest].join(' ').trim() : null;
+  if (exe !== null) {
+    const day = await loadExe(env, date), when = isToday ? nowHM() : '';
+    if (!exe) return exeMessage(day, when);
+    const want = keyOf(exe);
+    let hits = day.trucks.filter((x) => x.plateKey === want);
+    if (!hits.length) hits = day.trucks.filter((x) => x.plateKey.endsWith(want));
+    if (hits.length > 1) return [textMsg(`มีหลายคันที่ตรงกับ "${exe}": ${hits.map((x) => x.plate).join(', ')}\nพิมพ์ทะเบียนให้ครบ`)];
+    if (hits.length === 1) return exeTruckMessage(day, hits[0], when);
+    return [textMsg(`รถทะเบียน ${exe} ยังไม่มีร้านค้าที่บันทึก${isToday ? 'วันนี้' : `วันที่ ${thDate(date)}`}`)];
+  }
   // "/รถ82-8087" without a space works too
   const plateText = cmd === '/รถ' ? rest.join(' ') : cmd.startsWith('/รถ') && !cmd.startsWith('/รถ ') ? [cmd.slice(3), ...rest].join(' ') : null;
   if (plateText !== null) {
