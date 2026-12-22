@@ -28,6 +28,8 @@ export interface Env {
   FEATURE_STORE_SAFETY?: string;
   /** "1" = an admin linked to an employee may switch to the staff page and work there as staff */
   FEATURE_STAFF_MODE?: string;
+  /** "1" = admin tab ซ่อมบำรุงรถ: service intervals by distance (migration 0041) */
+  FEATURE_MAINTENANCE?: string;
   /** LINE bot (worker/line-bot.ts): secrets; the bot is off (404) until both are set */
   LINE_CHANNEL_SECRET?: string;
   LINE_CHANNEL_ACCESS_TOKEN?: string;
@@ -269,7 +271,10 @@ export async function deleteVehicle({ env, actor, params }: Ctx) {
   const used = await env.DB.prepare(
     `SELECT EXISTS (SELECT 1 FROM vehicle_inspections WHERE vehicle_id = ?1)
          OR EXISTS (SELECT 1 FROM ppe_inspections WHERE vehicle_id = ?1)
-         OR EXISTS (SELECT 1 FROM trip_activities WHERE vehicle_id = ?1) AS used`,
+         OR EXISTS (SELECT 1 FROM trip_activities WHERE vehicle_id = ?1)${
+      // service records (migration 0041) are history too; the table exists only where the switch is on
+      env.FEATURE_MAINTENANCE === '1' ? `
+         OR EXISTS (SELECT 1 FROM maintenance_records WHERE vehicle_id = ?1)` : ''} AS used`,
   ).bind(id).first<{ used: number }>();
   if (used?.used) {
     await env.DB.batch([

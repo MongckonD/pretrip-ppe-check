@@ -28,5 +28,7 @@ export const resetDemo = mock.resetDemo;
 export const {
   authStatus, login, setupAdmin, logout, changePassword,
   listUsers, createUser, updateUser, deleteUser, resetUserPassword, UNAUTHORIZED_EVENT, acceptConsent, keepAlive, importEmployees, importVehicles,
+  getMaintenance, addMaintenanceRecord, deleteMaintenanceRecord, saveMaintenanceItem,
 } = cloud;
+export type { MaintData, MaintItem, MaintRecord, MaintVehicle } from './api.cloudflare';
 export type { AppUser, ImportResult, ImportRowIn, ImportRowOut, Me, Role, VehImportIn, VehImportOut, VehImportResult } from './api.cloudflare';

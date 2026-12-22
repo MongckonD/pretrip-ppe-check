@@ -48,6 +48,11 @@ export const FEATURES = {
    * Page layout only — the work record, rules and API stay the same.
    */
   workStamp: on(import.meta.env.VITE_FEATURE_WORK_STAMP),
+  /**
+   * admin tab "ซ่อมบำรุง": oil change / tyre change due by distance, from the odometer readings the teams send.
+   * Staging first (2026-12-22); needs migration 0041 and the Worker var FEATURE_MAINTENANCE too.
+   */
+  maintenance: on(import.meta.env.VITE_FEATURE_MAINTENANCE),
 } as const;
 
 /**

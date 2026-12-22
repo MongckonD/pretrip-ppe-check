@@ -66,6 +66,8 @@ FEATURE_PPE_FIRST = "1"
 FEATURE_STORE_SAFETY = "1"
 # โหมดพนักงาน: an admin linked to an employee may work on the staff page as staff: on since version 1.1.0
 FEATURE_STAFF_MODE = "1"
+# ซ่อมบำรุง: oil / tyre change due by odometer (migration 0041): on since 2026-12-22
+FEATURE_MAINTENANCE = "1"
 # LINE bot: groups the bot answers and sends the 09:30 / 20:00 summaries to, comma separated.
 # Secrets LINE_CHANNEL_SECRET / LINE_CHANNEL_ACCESS_TOKEN are set with `npx wrangler secret put` (not in this file).
 # 2026-12-19: the bot moved from the test site to live, same LINE OA and group.

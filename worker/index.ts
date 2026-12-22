@@ -15,6 +15,7 @@ import * as trip from './trip-routes';
 import * as imp from './import-routes';
 import * as sp from './store-photo-routes';
 import * as money from './money-routes';
+import * as mnt from './maintenance-routes';
 import { linePushSummary, linePushWork, lineWebhook } from './line-bot';
 
 /**
@@ -79,6 +80,12 @@ const ROUTES: Route[] = [
   { m: 'POST', re: /^\/api\/store-photos\/([^/]+)\/uncancel$/, h: sp.uncancelStore },
   // admin home → ข้อมูลเวลาร้านค้า (date range, at most 31 days)
   { m: 'GET', re: /^\/api\/admin\/store-log$/, h: sp.adminStoreLog },
+
+  // ซ่อมบำรุงรถ (admin, FEATURE_MAINTENANCE, migration 0041)
+  { m: 'GET', re: /^\/api\/admin\/maintenance$/, h: mnt.getMaintenance },
+  { m: 'POST', re: /^\/api\/admin\/maintenance\/records$/, h: mnt.addMaintenanceRecord },
+  { m: 'DELETE', re: /^\/api\/admin\/maintenance\/records\/([^/]+)$/, h: mnt.deleteMaintenanceRecord },
+  { m: 'PUT', re: /^\/api\/admin\/maintenance\/items\/([a-z0-9_-]+)$/, h: mnt.putMaintenanceItem },
 
   { m: 'GET', re: /^\/api\/master$/, h: r.getMaster },
   { m: 'PUT', re: /^\/api\/employees\/([^/]+)$/, h: r.putEmployee },
