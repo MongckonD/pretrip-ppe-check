@@ -117,4 +117,6 @@ FEATURE_RETURN_MILEAGE = "1"
 FEATURE_PPE_FIRST = "1"
 FEATURE_STORE_SAFETY = "1"
 FEATURE_STAFF_MODE = "1"
+# admin tab ซ่อมบำรุง (migration 0041): on (live too since 2026-12-22)
+FEATURE_MAINTENANCE = "1"
 # LINE bot: moved to live 2026-12-19 — no LINE_GROUP_IDS here
