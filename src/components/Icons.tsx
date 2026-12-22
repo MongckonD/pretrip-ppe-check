@@ -82,6 +82,11 @@ export const GearIcon = () => (
   </Svg>
 );
 
+export const WrenchIcon = () => (
+  <Svg>
+    <path d="M14.5 5.5a4 4 0 0 0-5 5L4.5 15.5a2.1 2.1 0 0 0 3 3l5-5a4 4 0 0 0 5-5l-2.5 2.5-2.3-.7-.7-2.3z" />
+  </Svg>
+);
 export const KeyIcon = () => (
   <Svg>
     <circle cx="8" cy="15" r="4" />

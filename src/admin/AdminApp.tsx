@@ -1,10 +1,12 @@
 /**
- * Admin web page (`/admin/`): หน้าหลัก, สถานะรถ, PPE, สรุป, ภาพรวม, ข้อมูล, ใบขับขี่, ตั้งค่า.
+ * Admin web page (`/admin/`): หน้าหลัก, สถานะรถ, PPE, สรุป, ภาพรวม, ข้อมูล, ซ่อมบำรุง (switch), ใบขับขี่, ตั้งค่า.
  * Role `admin` only. The Worker only serves this page to signed-in admins; AuthGate double-checks in the browser.
  */
 import { AppShell, type TabDef } from '../components/AppShell';
 import { AuthGate } from '../components/AuthGate';
-import { ChartIcon, GearIcon, HomeIcon, IdCardIcon, ReportIcon, TableIcon, TruckIcon, VestIcon } from '../components/Icons';
+import { ChartIcon, GearIcon, HomeIcon, IdCardIcon, ReportIcon, TableIcon, TruckIcon, VestIcon, WrenchIcon } from '../components/Icons';
+import { FEATURES } from '../lib/features';
+import { MaintenancePage, useMaintDue } from './MaintenancePage';
 import { isTestMode, type Me } from '../lib/api';
 import { DashboardPage } from '../pages/DashboardPage';
 import { DataPage } from '../pages/DataPage';
@@ -22,12 +24,18 @@ const ADMIN_TABS: TabDef[] = [
   { key: 'sum', path: '/admin/summary', label: 'สรุป', title: 'สรุปผลการทำงาน', icon: ReportIcon, render: () => <SummaryPage /> },
   { key: 'dash', path: '/admin/overview', label: 'ภาพรวม', title: 'ภาพรวมประจำเดือน', icon: ChartIcon, render: (c) => <DashboardPage month={c.month} setMonth={c.setMonth} /> },
   { key: 'data', path: '/admin/data', label: 'ข้อมูล', title: 'ข้อมูลการตรวจ', icon: TableIcon, render: (c) => <DataPage month={c.month} setMonth={c.setMonth} /> },
+  ...(FEATURES.maintenance ? [{ key: 'mnt', path: '/admin/maintenance', label: 'ซ่อมบำรุง', short: 'ซ่อม', title: 'ซ่อมบำรุงรถ', icon: WrenchIcon, render: () => <MaintenancePage /> } as TabDef] : []),
   { key: 'lic', path: '/admin/licenses', label: 'ใบขับขี่', title: 'ใบขับขี่พนักงาน', icon: IdCardIcon, render: () => <LicensesPage /> },
   { key: 'cfg', path: '/admin/settings', label: 'ตั้งค่า', title: 'ตั้งค่าระบบ', icon: GearIcon, render: () => <SettingsPage /> },
 ];
 
 function AdminShell({ me, onLogout }: { me: Me | null; onLogout?: () => void }) {
-  return <AppShell me={me} onLogout={onLogout} tabs={ADMIN_TABS} brandSub="ผู้ดูแลระบบ" />;
+  // ซ่อมบำรุง: number of vehicles within the warning distance or past due (nothing when none)
+  const due = useMaintDue(FEATURES.maintenance && !!me);
+  const tabs = due
+    ? ADMIN_TABS.map((t) => (t.key === 'mnt' ? { ...t, badge: <span className="nav-badge bad nav-count" title={`ถึงระยะเตือนซ่อมบำรุง ${due} คัน`}>{due}</span> } : t))
+    : ADMIN_TABS;
+  return <AppShell me={me} onLogout={onLogout} tabs={tabs} brandSub="ผู้ดูแลระบบ" />;
 }
 
 export default function AdminApp() {

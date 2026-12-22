@@ -320,3 +320,15 @@ export const startWork = (plate: string) =>
 export const endWork = (id: string) =>
   call<{ id: string; work_ended_at: string }>('POST', `/api/trip-activities/${encodeURIComponent(id)}/end`, {});
 
+
+/* ---------- ซ่อมบำรุงรถ (admin, FEATURE_MAINTENANCE) ---------- */
+export interface MaintItem { code: string; name: string; interval_km: number; warn_km: number }
+export interface MaintVehicle { id: string; plate: string; type: string; km: number | null; km_date: string | null; km_per_day: number | null }
+export interface MaintRecord { id: string; vehicle_id: string; item_code: string; done_date: string; mileage: number; note: string | null; created_at: string }
+export interface MaintData { today: string; items: MaintItem[]; vehicles: MaintVehicle[]; records: MaintRecord[] }
+export const getMaintenance = () => call<MaintData>('GET', '/api/admin/maintenance');
+export const addMaintenanceRecord = (r: { vehicle_id: string; item_code: string; done_date: string; mileage: number; note: string }) =>
+  call<{ id: string }>('POST', '/api/admin/maintenance/records', r);
+export const deleteMaintenanceRecord = (id: string) => call<{ ok: true }>('DELETE', `/api/admin/maintenance/records/${encodeURIComponent(id)}`);
+export const saveMaintenanceItem = (code: string, interval_km: number, warn_km: number) =>
+  call<{ ok: true }>('PUT', `/api/admin/maintenance/items/${encodeURIComponent(code)}`, { interval_km, warn_km });

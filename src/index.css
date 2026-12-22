@@ -665,12 +665,15 @@ tr.pick:hover td { background: var(--soft); }
 .nav-badge.wait { background: #FFF4DB; color: #8A5A00; }
 .nav-badge.ok { background: var(--pass-bg); color: var(--pass); }
 .nav button[aria-selected='true'] .nav-badge { box-shadow: 0 0 0 1px rgba(255,255,255,.6); }
+.nav-badge.nav-count { min-width: 20px; justify-content: center; }
+.nav button[aria-selected='true'] .nav-badge.bad { background: #fff; color: var(--fail); }
 @media (max-width: 1023px) {
   .nav button { position: relative; }
   .nav-badge { position: absolute; top: 6px; right: calc(50% - 20px); margin: 0; padding: 0; width: 10px; height: 10px; border: 2px solid #fff; }
   .nav-badge-text { display: none; }
   .nav-badge.wait { background: #E0A100; }
   .nav-badge.ok { background: var(--pass); }
+  .nav-badge.nav-count { width: auto; height: auto; min-width: 18px; padding: 0 5px; font-size: 10px; line-height: 14px; right: calc(50% - 26px); }
 }
 
 /* ---------- admin: vehicle status / approval ---------- */
@@ -1104,3 +1107,36 @@ tr.pick:hover td { background: var(--soft); }
 .slg-photo-btns .btn { justify-content: center; gap: 6px; padding: 12px 8px; }
 .slg-photo-btns small { color: var(--muted, #6b7280); font-weight: 400; }
 .rp-tbl .rp-end { color: var(--fail); border-color: #F3B8B8; }
+
+/* ---------- ซ่อมบำรุง (admin) ---------- */
+.mnt-kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+@media (max-width: 720px) { .mnt-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.mnt-kpis .kpi.good b { color: var(--pass); }
+.mnt-bar { margin: 16px 2px 10px; }
+.mnt-bar h2 { margin: 0; }
+.mnt-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; margin-bottom: 14px; }
+.mnt-card { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; display: grid; gap: 10px; }
+.mnt-card-h { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+.mnt-plate { font-size: 18px; font-weight: 700; white-space: nowrap; }
+.mnt-line { padding: 10px 0 0; border-top: 1px solid var(--line); display: grid; gap: 6px; }
+.mnt-name { font-weight: 600; }
+.mnt-big { font-weight: 700; font-variant-numeric: tabular-nums; }
+.mnt-line.bad .mnt-big { color: var(--fail); }
+.mnt-line.warn .mnt-big { color: #8A5A00; }
+.mnt-line.idle .mnt-big { color: var(--muted); }
+.mnt-meter { height: 6px; border-radius: 99px; background: var(--line); overflow: hidden; }
+.mnt-meter i { display: block; height: 100%; background: var(--pass); }
+.mnt-line.warn .mnt-meter i { background: #E0A100; }
+.mnt-line.bad .mnt-meter i { background: var(--fail); }
+.mnt-foot { align-items: center; gap: 8px; flex-wrap: nowrap; }
+.mnt-foot .btn { flex: none; }
+.mnt-foot .note { font-size: 12px; }
+.mnt-hist { justify-self: start; }
+.mnt-set { margin-top: 12px; }
+.mnt-items { display: grid; gap: 8px; margin-top: 10px; }
+.mnt-item { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; }
+.mnt-edit input { width: 120px; }
+.mnt-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; margin: 10px 0; }
+.mnt-dlg { max-width: 720px; }
+.mnt-dlg .row.end { justify-content: flex-end; }
+.warn-text { color: #8A5A00; }

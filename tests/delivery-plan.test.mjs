@@ -180,6 +180,7 @@ function cleanup() {
        -- the fixed test ids, from any day (a run left on another day would block today's insert)
        DELETE FROM vehicle_inspections WHERE id = 'zt-other-team';
        DELETE FROM vehicle_inspections WHERE vehicle_id IN (SELECT id FROM vehicles WHERE plate LIKE 'ZT-%');
+       DELETE FROM maintenance_records WHERE vehicle_id IN (SELECT id FROM vehicles WHERE plate LIKE 'ZT-%');
        DELETE FROM vehicles WHERE plate LIKE 'ZT-%';
        DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE employee_id LIKE 'ZT-%');
        DELETE FROM user_consents WHERE user_id IN (SELECT id FROM users WHERE employee_id LIKE 'ZT-%');
@@ -1030,6 +1031,53 @@ async function vehicleTests(admin) {
   check('a vehicle with history = switched off, history kept', r.st === 200 && r.j?.deactivated === true, r);
 }
 
+/** ซ่อมบำรุง (FEATURE_MAINTENANCE, migration 0041): admin only, latest odometer, record / delete a service, change an interval */
+async function maintenanceTests(admin, staff) {
+  section('maintenance (ซ่อมบำรุง)');
+  let r = await staff('GET', '/api/admin/maintenance');
+  check('staff cannot open maintenance', r.st === 403, r);
+  // a test vehicle with two odometer readings 10 days apart (morning checks written straight to the database)
+  sql(`INSERT INTO vehicles (id, plate, type, active) VALUES ('zt-veh-mnt', 'ZT-SVC1', '', 1);
+       INSERT INTO vehicle_inspections (id, inspect_date, inspect_time, vehicle_id, mileage, dman_id)
+       VALUES ('zt-mnt-a', ${q(day(-10))}, '08:00', 'zt-veh-mnt', 50000, 'EMP03'),
+              ('zt-mnt-b', ${q(day(-1))}, '08:00', 'zt-veh-mnt', 51800, 'EMP03');`);
+  r = await admin('GET', '/api/admin/maintenance');
+  const v = r.j?.vehicles?.find((x) => x.id === 'zt-veh-mnt');
+  check('admin sees the items oil + tire', r.st === 200 && ['oil', 'tire'].every((c) => r.j.items.some((i) => i.code === c)), r.j?.items);
+  check('latest odometer = newest reading', v?.km === 51800 && v?.km_date === day(-1), v);
+  check('km a day from the last 30 days (1800 km / 9 days = 200)', v?.km_per_day === 200, v);
+
+  r = await admin('POST', '/api/admin/maintenance/records', { vehicle_id: 'zt-veh-mnt', item_code: 'oil', done_date: day(-5), mileage: 50900, note: 'ทดสอบ' });
+  const rid = r.j?.id;
+  check('admin records an oil change', r.st === 201 && !!rid, r);
+  r = await admin('POST', '/api/admin/maintenance/records', { vehicle_id: 'zt-veh-mnt', item_code: 'oil', done_date: day(-5), mileage: 50950, note: '' });
+  check('the same vehicle + item + day again is refused (409)', r.st === 409, r);
+  const both = await Promise.all([1, 2].map(() => admin('POST', '/api/admin/maintenance/records', { vehicle_id: 'zt-veh-mnt', item_code: 'tire', done_date: day(-4), mileage: 51000, note: '' })));
+  check('a double click saves only one record', both.filter((x) => x.st === 201).length === 1 && both.filter((x) => x.st === 409).length === 1, both);
+  r = await admin('POST', '/api/admin/maintenance/records', { vehicle_id: 'zt-veh-mnt', item_code: 'oil', done_date: day(1), mileage: 1, note: '' });
+  check('a service date after today is refused', r.st === 400, r);
+  r = await admin('POST', '/api/admin/maintenance/records', { vehicle_id: 'zt-veh-mnt', item_code: 'nope', done_date: TODAY, mileage: 1, note: '' });
+  check('an unknown item is refused', r.st === 400, r);
+  r = await staff('POST', '/api/admin/maintenance/records', { vehicle_id: 'zt-veh-mnt', item_code: 'oil', done_date: TODAY, mileage: 1, note: '' });
+  check('staff cannot record a service', r.st === 403, r);
+  r = await admin('GET', '/api/admin/maintenance');
+  check('the record is listed', r.j?.records?.some((x) => x.id === rid && x.mileage === 50900), r.j?.records?.slice(0, 3));
+
+  r = await admin('DELETE', '/api/vehicles/zt-veh-mnt');
+  check('a vehicle with service records is switched off, not deleted', r.st === 200 && r.j?.deactivated === true, r);
+
+  const before = sql(`SELECT interval_km, warn_km FROM maintenance_items WHERE code = 'oil'`)[0];
+  r = await admin('PUT', '/api/admin/maintenance/items/oil', { interval_km: 1000, warn_km: 1000 });
+  check('warn must be less than the interval', r.st === 400, r);
+  r = await admin('PUT', '/api/admin/maintenance/items/oil', { interval_km: 12000, warn_km: 1500 });
+  const after = sql(`SELECT interval_km, warn_km FROM maintenance_items WHERE code = 'oil'`)[0];
+  check('admin changes the oil interval', r.st === 200 && after.interval_km === 12000 && after.warn_km === 1500, { r, after });
+  sql(`UPDATE maintenance_items SET interval_km = ${before.interval_km}, warn_km = ${before.warn_km} WHERE code = 'oil'`);
+
+  r = await admin('DELETE', `/api/admin/maintenance/records/${rid}`);
+  check('admin deletes the record', r.st === 200 && !sql(`SELECT 1 FROM maintenance_records WHERE id = ${q(rid)}`).length, r);
+}
+
 async function main() {
   if (await portInUse(PORT)) throw new Error(`port ${PORT} is in use — stop the other wrangler dev first`);
   console.log('applying local migrations…');
@@ -1074,6 +1122,7 @@ async function main() {
   await staffModeTests();
   await firstPasswordTests(admin);
   await vehicleTests(admin);
+  if (!SWITCHES_OFF) await maintenanceTests(admin, staff);
 }
 
 let crashed = null;
